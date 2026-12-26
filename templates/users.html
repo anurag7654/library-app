@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+
+{% block title %}Users — FOLIO{% endblock %}
+{% block breadcrumb %}Users{% endblock %}
+
+{% block content %}
+
+<section class="page-heading">
+    <div>
+        <div class="eyebrow">ACCESS CONTROL</div>
+        <h1>Users<span style="color:var(--wine)">.</span></h1>
+        <p>Create login accounts for students, teachers and admins.</p>
+    </div>
+
+    <a href="{{ url_for('home') }}" class="btn btn-secondary">← Dashboard</a>
+</section>
+
+<section class="content-card mb-20">
+    <div class="panel-heading">
+        <div>
+            <div class="eyebrow">NEW ACCOUNT</div>
+            <h2>Create a user</h2>
+        </div>
+    </div>
+
+    <form action="{{ url_for('users_page') }}" method="POST" class="mt-12">
+        <div class="form-grid">
+            <div class="form-group">
+                <label for="username">Username *</label>
+                <input type="text" id="username" name="username"
+                       placeholder="Login username" required>
+            </div>
+
+            <div class="form-group">
+                <label for="password">Password *</label>
+                <input type="password" id="password" name="password"
+                       placeholder="At least 4 characters" required>
+            </div>
+
+            <div class="form-group">
+                <label for="name">Full name *</label>
+                <input type="text" id="name" name="name"
+                       placeholder="e.g. Anita Sharma" required>
+            </div>
+
+            <div class="form-group">
+                <label for="role">Role *</label>
+                <select id="role" name="role" required>
+                    <option value="">Select a role…</option>
+                    <option value="admin">Admin</option>
+                    <option value="teacher">Teacher</option>
+                    <option value="student">Student</option>
+                </select>
+            </div>
+
+            <div class="form-group" id="student-link-group">
+                <label for="student_id">Linked student (for students)</label>
+                <select id="student_id" name="student_id">
+                    <option value="">— none —</option>
+                    {% for s in students %}
+                    <option value="{{ s['id'] }}">{{ s['name'] }} ({{ s['student_code'] }})</option>
+                    {% endfor %}
+                </select>
+                <small class="text-muted">Required when role is Student.</small>
+            </div>
+        </div>
+
+        <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Create account</button>
+        </div>
+    </form>
+</section>
+
+<section class="content-card">
+    <div class="panel-heading">
+        <div>
+            <div class="eyebrow">ACCOUNTS</div>
+            <h2>All users</h2>
+        </div>
+
+        <span class="badge badge-neutral">{{ users|length }} accounts</span>
+    </div>
+
+    {% if users %}
+    <div class="table-wrap mt-12">
+        <table>
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Name</th>
+                    <th>Username</th>
+                    <th>Role</th>
+                    <th>Linked student</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for u in users %}
+                <tr>
+                    <td class="cell-muted">#{{ u['id'] }}</td>
+                    <td>
+                        <div class="cell-title">{{ u['name'] }}</div>
+                    </td>
+                    <td>{{ u['username'] }}</td>
+                    <td>
+                        <span class="badge badge-wine">{{ u['role']|capitalize }}</span>
+                    </td>
+                    <td>{{ u['student_code'] or '—' }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="empty-state mt-12">
+        <strong>No users yet</strong>
+        Create your first account above.
+    </div>
+    {% endif %}
+</section>
+
+{% endblock %}

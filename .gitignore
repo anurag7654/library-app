@@ -1,0 +1,25 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Local SQLite database, backups & runtime cache
+instance/
+
+# Environment variables & secrets
+.env
+.env.*
+
+# Editor / tool state & OS metadata
+.freebuff/
+.DS_Store
+*.log
+
+# Stray Windows redirect file
+nul

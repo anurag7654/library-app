@@ -1,0 +1,115 @@
+{# Standalone login page (no navbar). M1: plain, accessible, works with
+JS disabled. Later milestones wrap this same form in the 3D book.
+The form posts to /login (same route) and carries the session CSRF
+token plus an optional safe "next" target. #}
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sign In — The Living Bookshelf</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/login.css') }}">
+
+    {# Self-hosted three.js via an importmap (no CDN at runtime; offline-safe). #}
+    <script type="importmap">
+    {
+      "imports": {
+        "three": "{{ url_for('static', filename='vendor/three/three.module.js') }}",
+        "three/addons/": "{{ url_for('static', filename='vendor/three/') }}",
+        "gsap": "{{ url_for('static', filename='vendor/gsap/gsap.js') }}"
+      }
+    }
+    </script>
+</head>
+
+<body class="login-body">
+    {# 3D canvas sits behind the DOM card; aria-hidden because it is decorative. #}
+    <div id="bookshelf-3d" aria-hidden="true"></div>
+
+    {# Preloader (dimmed bookmark) that fades once the first frame renders. #}
+    <div id="book-preloader" aria-hidden="true"><span></span></div>
+
+    {# Keyboard / screen-reader door into the same journey. #}
+    <button class="hero-open-btn" aria-label="Open the book to sign in">Open the book</button>
+
+    <p class="hero-hint" aria-hidden="true">Click the glowing book to sign in</p>
+
+    <button class="intro-skip" type="button">Skip intro</button>
+
+    <main class="login-stage">
+        <section class="login-card" aria-labelledby="login-title">
+            <header class="login-head">
+                <div class="login-emblem" aria-hidden="true">L</div>
+                <h1 id="login-title" class="login-title">Librarian Sign-in</h1>
+                <p class="login-sub">Welcome back to the shelves.</p>
+            </header>
+
+            {# Live error region announced to screen readers. #}
+            <div class="flash-region" aria-live="assertive">
+                {% with messages = get_flashed_messages(with_categories=true) %}
+                {% for category, message in messages %}
+                <div class="flash-message {{ category }}">{{ message }}</div>
+                {% endfor %}
+                {% endwith %}
+            </div>
+
+            {# Lockout countdown (non-zero only while throttled). #}
+            {% if remaining and remaining > 0 %}
+            <p class="lockout-note" role="status">
+                Too many failed attempts. Retry in
+                <strong id="lockout-seconds">{{ remaining }}</strong>s.
+            </p>
+            {% endif %}
+
+            <form class="login-form" action="{{ url_for('login', next=request.args.get('next')) }}" method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+                <div class="field">
+                    <label for="username">Username</label>
+                    {# No autofocus here: in 3D mode focus lands on username only after the
+                    settle animation (timeline → formPanel.focus()); in the no3d fallback
+                    main.js focuses it on load so keyboard users never lose the door. #}
+                    <input type="text" id="username" name="username" class="field-input" autocomplete="username"
+                        placeholder="Your username" required>
+                </div>
+
+                <div class="field">
+                    <label for="password">Password</label>
+                    <div class="password-wrap">
+                        <input type="password" id="password" name="password" class="field-input"
+                            autocomplete="current-password" placeholder="Your password" required>
+                        <button type="button" class="password-toggle" data-toggle-password="#password"
+                            aria-label="Show password">Show</button>
+                    </div>
+                </div>
+
+                <button type="submit" class="seal-btn">
+                    Sign in
+                </button>
+            </form>
+
+        </section>
+    </main>
+
+    {# The 3D bootstrap — starts only when WebGL is available and motion is
+    preferred; otherwise main.js adds .no3d and the card stays usable. #}
+    <script type="module" src="{{ url_for('static', filename='js/login/main.js') }}"></script>
+
+    <script type="module">
+        // Password show/hide toggle (progressive enhancement only — the
+        // form works fully without it).
+        const toggle = document.querySelector("[data-toggle-password]");
+        if (toggle) {
+            const input = document.querySelector(toggle.dataset.togglePassword);
+            toggle.addEventListener("click", () => {
+                const showing = input.type === "password";
+                input.type = showing ? "text" : "password";
+                toggle.textContent = showing ? "Hide" : "Show";
+                toggle.setAttribute("aria-label", showing ? "Hide password" : "Show password");
+            });
+        }
+    </script>
+</body>
+
+</html>

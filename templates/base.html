@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#242321">
+
+    <title>{% block title %}FOLIO — The Modern Library{% endblock %}</title>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&display=swap"
+        rel="stylesheet">
+
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    {% block head %}{% endblock %}
+</head>
+
+<body>
+    <div class="app-shell">
+
+        <aside class="sidebar">
+            <a href="{{ url_for('home') }}" class="brand">
+                <span class="brand-mark">F.</span>
+                <span class="brand-name">
+                    FOLIO<span class="brand-dot">.</span>
+                    <small>THE MODERN LIBRARY</small>
+                </span>
+            </a>
+
+            <div class="sidebar-label">WORKSPACE</div>
+
+            <nav class="nav-menu">
+                <a href="{{ url_for('home') }}" class="nav-link {% if request.endpoint == 'home' %}active{% endif %}">
+                    <span class="nav-icon">↗</span> Dashboard
+                </a>
+
+                <a href="{{ url_for('library_3d_page') }}"
+                    class="nav-link nav-link-3d {% if request.endpoint == 'library_3d_page' %}active{% endif %}">
+                    <span class="nav-icon">⬡</span> 3D Library Mode
+                </a>
+
+                {% if current_user and current_user['role'] == 'admin' %}
+                <a href="{{ url_for('books_page') }}"
+                    class="nav-link {% if request.endpoint == 'books_page' %}active{% endif %}">
+                    <span class="nav-icon">▤</span> Books
+                </a>
+
+                <a href="{{ url_for('students_page') }}"
+                    class="nav-link {% if request.endpoint in ['students_page', 'delete_student_route'] %}active{% endif %}">
+                    <span class="nav-icon">♙</span> Students
+                </a>
+
+                <a href="{{ url_for('transactions_page') }}"
+                    class="nav-link {% if request.endpoint in ['transactions_page', 'return_book_page', 'mark_book_lost_page', 'mark_fine_paid_page'] %}active{% endif %}">
+                    <span class="nav-icon">⇄</span> Transactions
+                </a>
+
+                <a href="{{ url_for('issue_page') }}"
+                    class="nav-link {% if request.endpoint == 'issue_page' %}active{% endif %}">
+                    <span class="nav-icon">＋</span> Issue a Book
+                </a>
+
+                <a href="{{ url_for('users_page') }}"
+                    class="nav-link {% if request.endpoint == 'users_page' %}active{% endif %}">
+                    <span class="nav-icon">◈</span> Users
+                </a>
+                {% endif %}
+
+                {% if current_user and current_user['role'] == 'teacher' %}
+                <a href="{{ url_for('my_books_page') }}"
+                    class="nav-link {% if request.endpoint in ['my_books_page', 'my_return_book', 'my_mark_book_lost', 'my_pay_fine'] %}active{% endif %}">
+                    <span class="nav-icon">⇄</span> My Books
+                </a>
+
+                <a href="{{ url_for('suggest_book') }}"
+                    class="nav-link {% if request.endpoint == 'suggest_book' %}active{% endif %}">
+                    <span class="nav-icon">＋</span> Suggest a Book
+                </a>
+
+                <a href="{{ url_for('suggestions_page') }}"
+                    class="nav-link {% if request.endpoint == 'suggestions_page' %}active{% endif %}">
+                    <span class="nav-icon">◈</span> Suggestions
+                </a>
+
+                <a href="{{ url_for('books_page') }}"
+                    class="nav-link {% if request.endpoint == 'books_page' %}active{% endif %}">
+                    <span class="nav-icon">▤</span> Browse Books
+                </a>
+                {% endif %}
+
+                {% if current_user and current_user['role'] == 'student' %}
+                <a href="{{ url_for('my_books_page') }}"
+                    class="nav-link {% if request.endpoint in ['my_books_page', 'my_return_book', 'my_mark_book_lost', 'my_pay_fine'] %}active{% endif %}">
+                    <span class="nav-icon">⇄</span> My Books
+                </a>
+
+                <a href="{{ url_for('suggestions_page') }}"
+                    class="nav-link {% if request.endpoint == 'suggestions_page' %}active{% endif %}">
+                    <span class="nav-icon">◈</span> Suggestions
+                </a>
+
+                <a href="{{ url_for('feedback_page') }}"
+                    class="nav-link {% if request.endpoint == 'feedback_page' %}active{% endif %}">
+                    <span class="nav-icon">✉</span> Feedback
+                </a>
+                {% endif %}
+            </nav>
+
+            <div class="sidebar-label secondary-label">YOUR SPACE</div>
+
+            <div class="sidebar-note">
+                <span class="note-indicator"></span>
+                <div>
+                    <strong>A world of stories.</strong>
+                    <small>Every story has a place.</small>
+                </div>
+            </div>
+
+            <div class="sidebar-bottom">
+                <div class="sidebar-version">FOLIO · EDITION 01</div>
+            </div>
+        </aside>
+
+        <main class="main-content">
+            <header class="topbar">
+                <div class="breadcrumb">
+                    <span>FOLIO</span>
+                    <span class="breadcrumb-slash">/</span>
+                    <span>{% block breadcrumb %}Overview{% endblock %}</span>
+                </div>
+
+                <div class="topbar-right">
+                    <span class="live-dot"></span>
+                    <span class="system-status">Library system</span>
+
+                    {% if current_user %}
+                    <div class="user-chip">
+                        <span class="user-role">{{ current_user['role']|capitalize }}</span>
+                        <span class="user-name">{{ current_user['name'] }}</span>
+                    </div>
+                    <a href="{{ url_for('logout') }}" class="btn btn-secondary btn-small">
+                        Log out
+                    </a>
+                    {% endif %}
+                </div>
+            </header>
+
+            {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+            <div class="flash-container">
+                {% for category, message in messages %}
+                <div class="flash-message {{ category }}">
+                    {{ message }}
+                </div>
+                {% endfor %}
+            </div>
+            {% endif %}
+            {% endwith %}
+
+            <section class="page-content">
+                {% block content %}{% endblock %}
+            </section>
+
+            <footer class="page-footer">
+                <span>FOLIO © 2026</span>
+                <span>MADE FOR THE LOVE OF READING.</span>
+            </footer>
+        </main>
+
+    </div>
+</body>
+
+</html>

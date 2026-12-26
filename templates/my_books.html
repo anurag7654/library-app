@@ -1,0 +1,239 @@
+{% extends "base.html" %}
+
+{% block title %}My Books — FOLIO{% endblock %}
+{% block breadcrumb %}My Books{% endblock %}
+
+{% block content %}
+
+<section class="page-heading">
+    <div>
+        <div class="eyebrow">CIRCULATION / YOUR SPACE</div>
+        <h1>My books<span style="color:var(--wine)">.</span></h1>
+        <p>Borrow books, return them on time and pay any fines.</p>
+    </div>
+    <a href="{{ url_for('home') }}" class="btn btn-secondary">
+        Dashboard ↗
+    </a>
+</section>
+
+<section class="issue-layout">
+
+    <div class="content-card issue-form-card">
+        <div class="panel-heading">
+            <div>
+                <div class="eyebrow">NEW BORROW</div>
+                <h2>Borrow a book</h2>
+            </div>
+            <span class="issue-step">SELF-SERVICE</span>
+        </div>
+
+        {% if books %}
+        <form method="POST" action="{{ url_for('my_books_page') }}">
+            <div class="form-group">
+                <label for="book_id">Select book *</label>
+                <select id="book_id" name="book_id" required>
+                    <option value="">Choose a book</option>
+                    {% for book in books %}
+                    <option value="{{ book['id'] }}">
+                        {{ book['title'] }} — {{ book['available_copies'] }} available
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="due_date">
+                    Due date <span class="text-muted">(optional)</span>
+                </label>
+                <input type="date" id="due_date" name="due_date">
+                <span class="field-hint">A late fine applies after the due date.</span>
+            </div>
+
+            <div class="issue-form-footer">
+                <button type="submit" class="btn btn-primary">
+                    Borrow book ↗
+                </button>
+            </div>
+        </form>
+
+        {% else %}
+        <div class="empty-state">
+            <strong>No books available</strong>
+            <p>All copies are currently checked out.</p>
+        </div>
+        {% endif %}
+    </div>
+
+    <aside class="issue-side-panel">
+        <div class="issue-side-top">
+            <span class="issue-label">FOLIO / SELF-SERVICE</span>
+            <div class="issue-big-symbol">↗</div>
+        </div>
+
+        <h2>Borrow.<br>Return. Repeat.</h2>
+        <p>Pick an available title, set your due date and keep your record clean.</p>
+
+        <div class="issue-side-divider"></div>
+
+        <div class="issue-rule">
+            <span>₹5</span>
+            <div>
+                <strong>Daily late fine</strong>
+                <small>Charged after the due date.</small>
+            </div>
+        </div>
+
+        <div class="issue-rule">
+            <span>₹1,000</span>
+            <div>
+                <strong>Lost book</strong>
+                <small>Fixed fine if you lose a copy.</small>
+            </div>
+        </div>
+    </aside>
+
+</section>
+
+<section class="content-card transactions-card">
+    <div class="panel-heading">
+        <div>
+            <div class="eyebrow">YOUR RECORDS</div>
+            <h2>My transactions</h2>
+        </div>
+        <span class="record-count">
+            {{ transactions|length }} records
+        </span>
+    </div>
+
+    {% if transactions %}
+    <div class="table-scroll">
+        <table class="folio-table transaction-table">
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Book</th>
+                    <th>Issue date</th>
+                    <th>Due date</th>
+                    <th>Returned</th>
+                    <th>Status</th>
+                    <th>Fine</th>
+                    <th>Payment</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+
+            <tbody>
+            {% for transaction in transactions %}
+                <tr>
+                    <td>
+                        <span class="transaction-id">#{{ transaction["id"] }}</span>
+                    </td>
+
+                    <td class="transaction-person">
+                        <strong>{{ transaction["book_title"] }}</strong>
+                        <small>by {{ transaction["book_author"] or "Unknown" }}</small>
+                    </td>
+
+                    <td>{{ transaction["issue_date"] or "-" }}</td>
+                    <td>{{ transaction["due_date"] or "-" }}</td>
+                    <td>{{ transaction["return_date"] or "-" }}</td>
+
+                    <td>
+                        {% if transaction["status"] == "ISSUED" %}
+                            <span class="status-pill status-issued">Issued</span>
+                        {% elif transaction["status"] == "RETURNED" %}
+                            <span class="status-pill status-returned">Returned</span>
+                        {% elif transaction["status"] == "LOST" %}
+                            <span class="status-pill status-lost">Lost</span>
+                        {% endif %}
+                    </td>
+
+                    <td class="transaction-fine">
+                        {% if transaction["status"] == "ISSUED" %}
+                            <strong>₹{{ "%.2f"|format(transaction["estimated_fine"]|float) }}</strong>
+                            <small>Estimated</small>
+                        {% else %}
+                            <strong>₹{{ "%.2f"|format(transaction["fine_amount"]|float) }}</strong>
+                        {% endif %}
+                    </td>
+
+                    <td>
+                        {% if transaction["fine_amount"]|float > 0 %}
+                            {% if transaction["fine_paid"] %}
+                                <span class="status-pill status-returned">Paid</span>
+                            {% else %}
+                                <span class="status-pill status-unpaid">Unpaid</span>
+                            {% endif %}
+                        {% else %}
+                            <span class="muted-dash">—</span>
+                        {% endif %}
+                    </td>
+
+                    <td>
+                        <div class="transaction-actions">
+                            {% if transaction["status"] == "ISSUED" %}
+                                <form method="POST"
+                                      action="{{ url_for('my_return_book', transaction_id=transaction['id']) }}"
+                                      onsubmit="return confirm('Confirm that you returned this book?');">
+                                    <button class="btn btn-small btn-primary" type="submit">
+                                        Return
+                                    </button>
+                                </form>
+
+                                <form method="POST"
+                                      action="{{ url_for('my_mark_book_lost', transaction_id=transaction['id']) }}"
+                                      onsubmit="return confirm('Mark this book as lost and apply the fixed ₹1,000 fine?');">
+                                    <button class="btn btn-small btn-danger" type="submit">
+                                        Mark lost
+                                    </button>
+                                </form>
+
+                            {% elif transaction["status"] in ["RETURNED", "LOST"] %}
+                                {% if transaction["fine_amount"]|float > 0 and not transaction["fine_paid"] %}
+                                    <form method="POST"
+                                          action="{{ url_for('my_pay_fine', transaction_id=transaction['id']) }}"
+                                          onsubmit="return confirm('Confirm that you paid this fine?');">
+                                        <button class="btn btn-small btn-success" type="submit">
+                                            Pay fine
+                                        </button>
+                                    </form>
+                                {% else %}
+                                    <span class="muted-dash">No action</span>
+                                {% endif %}
+                            {% endif %}
+                        </div>
+                    </td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    {% else %}
+    <div class="empty-state">
+        <strong>No transactions yet.</strong>
+        <p>Books you borrow will appear here.</p>
+    </div>
+    {% endif %}
+</section>
+
+<section class="fine-rules">
+    <div>
+        <div class="eyebrow">POLICY</div>
+        <h3>Fine rules</h3>
+    </div>
+    <div class="fine-rule-item">
+        <span>₹5/day</span>
+        <p>Late return after the due date</p>
+    </div>
+    <div class="fine-rule-item">
+        <span>₹1,000</span>
+        <p>Fixed fine for a lost book</p>
+    </div>
+    <div class="fine-rule-item">
+        <span>Estimated</span>
+        <p>Fine for currently issued books</p>
+    </div>
+</section>
+
+{% endblock %}

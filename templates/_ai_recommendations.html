@@ -1,0 +1,94 @@
+{% if trending_books is defined or new_releases is defined or recommended_books is defined %}
+<section class="content-card ai-card mb-20" data-ai-root>
+    <div class="ai-head">
+        <div class="ai-title-block">
+            <div class="eyebrow">FOLIO AI</div>
+            <h2>Trending &amp; recommended <span class="ai-chip">✦ AI</span></h2>
+        </div>
+        <div class="ai-tabs" role="tablist">
+            {% if recommended_books and recommended_books|length > 0 %}
+            <button type="button" class="ai-tab is-active" data-ai-tab="rec" role="tab">For you</button>
+            {% endif %}
+            {% if trending_books and trending_books|length > 0 %}
+            <button type="button" class="ai-tab" data-ai-tab="trend" role="tab">Trending</button>
+            {% endif %}
+            {% if new_releases and new_releases|length > 0 %}
+            <button type="button" class="ai-tab" data-ai-tab="new" role="tab">New releases</button>
+            {% endif %}
+        </div>
+    </div>
+
+    {% if recommended_books and recommended_books|length > 0 %}
+    <div class="ai-pane" data-ai-pane="rec">
+        <div class="book-strip">
+            {% for b in recommended_books %}
+            <a class="mini-book" href="{{ url_for('books_page') }}">
+                <span class="mini-cover">{{ b['title'][:1]|upper }}</span>
+                <span class="mini-info">
+                    <span class="mini-title" title="{{ b['title'] }}">{{ b['title'] }}</span>
+                    <span class="mini-author">{{ b['author'] or 'Unknown author' }}</span>
+                    <span class="badge badge-success">For you</span>
+                </span>
+            </a>
+            {% endfor %}
+        </div>
+    </div>
+    {% endif %}
+
+    {% if trending_books and trending_books|length > 0 %}
+    <div class="ai-pane" data-ai-pane="trend" hidden>
+        <div class="book-strip">
+            {% for b in trending_books %}
+            <a class="mini-book" href="{{ url_for('books_page') }}">
+                <span class="mini-cover">{{ b['title'][:1]|upper }}</span>
+                <span class="mini-info">
+                    <span class="mini-title" title="{{ b['title'] }}">{{ b['title'] }}</span>
+                    <span class="mini-author">{{ b['author'] or 'Unknown author' }}</span>
+                    <span class="badge badge-wine">Trending</span>
+                </span>
+            </a>
+            {% endfor %}
+        </div>
+    </div>
+    {% endif %}
+
+    {% if new_releases and new_releases|length > 0 %}
+    <div class="ai-pane" data-ai-pane="new" hidden>
+        <div class="book-strip">
+            {% for b in new_releases %}
+            <a class="mini-book" href="{{ url_for('books_page') }}">
+                <span class="mini-cover">{{ b['title'][:1]|upper }}</span>
+                <span class="mini-info">
+                    <span class="mini-title" title="{{ b['title'] }}">{{ b['title'] }}</span>
+                    <span class="mini-author">{{ b['author'] or 'Unknown author' }}</span>
+                    <span class="badge badge-neutral">New</span>
+                </span>
+            </a>
+            {% endfor %}
+        </div>
+    </div>
+    {% endif %}
+</section>
+
+<script>
+    (function () {
+        var card = document.querySelector('[data-ai-root]');
+        if (!card) return;
+        var tabs = card.querySelectorAll('.ai-tab');
+        var panes = card.querySelectorAll('.ai-pane');
+        function show(name) {
+            tabs.forEach(function (t) {
+                t.classList.toggle('is-active', t.getAttribute('data-ai-tab') === name);
+            });
+            panes.forEach(function (p) {
+                p.hidden = (p.getAttribute('data-ai-pane') !== name);
+            });
+        }
+        tabs.forEach(function (t) {
+            t.addEventListener('click', function () {
+                show(t.getAttribute('data-ai-tab'));
+            });
+        });
+    })();
+</script>
+{% endif %}

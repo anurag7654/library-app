@@ -1,0 +1,143 @@
+
+{% extends "base.html" %}
+
+{% block title %}Issue a Book — FOLIO{% endblock %}
+{% block breadcrumb %}Issue a Book{% endblock %}
+
+{% block content %}
+
+<section class="page-heading">
+    <div>
+        <div class="eyebrow">CIRCULATION</div>
+        <h1>Issue a book<span style="color:var(--wine)">.</span></h1>
+        <p>Assign a book to a registered student.</p>
+    </div>
+
+    <a href="{{ url_for('transactions_page') }}" class="btn btn-secondary">
+        Transaction history ↗
+    </a>
+</section>
+
+{% if message %}
+<div class="flash-message" role="status">{{ message }}</div>
+{% endif %}
+
+<section class="issue-layout">
+
+    <div class="content-card issue-form-card">
+        <div class="panel-heading">
+            <div>
+                <div class="eyebrow">NEW TRANSACTION</div>
+                <h2>Borrowing details</h2>
+            </div>
+            <span class="issue-step">01 / 01</span>
+        </div>
+
+        {% if books and students %}
+        <form method="POST" action="{{ url_for('issue_page') }}">
+
+            <div class="form-group">
+                <label for="book_id">Select book *</label>
+                <select id="book_id" name="book_id" required>
+                    <option value="">Choose a book</option>
+                    {% for book in books %}
+                    <option value="{{ book['id'] }}">
+                        {{ book['title'] }} — {{ book['available_copies'] }} available
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="student_id">Select student *</label>
+                <select id="student_id" name="student_id" required>
+                    <option value="">Choose a student</option>
+                    {% for student in students %}
+                    <option value="{{ student['id'] }}">
+                        {{ student['student_code'] }} — {{ student['name'] }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="due_date">
+                    Due date <span class="text-muted">(optional)</span>
+                </label>
+                <input type="date" id="due_date" name="due_date">
+                <span class="field-hint">A late fine may apply after the due date.</span>
+            </div>
+
+            <div class="issue-form-footer">
+                <a href="{{ url_for('home') }}" class="btn btn-secondary">
+                    Cancel
+                </a>
+                <button type="submit" class="btn btn-primary">
+                    Confirm issue ↗
+                </button>
+            </div>
+        </form>
+
+        {% elif not books %}
+        <div class="empty-state">
+            <strong>No books available</strong>
+            Add books or check current inventory before issuing.
+            <p>
+                <a href="{{ url_for('books_page') }}" class="btn btn-primary">
+                    Manage books
+                </a>
+            </p>
+        </div>
+
+        {% else %}
+        <div class="empty-state">
+            <strong>No students registered</strong>
+            Register a student before issuing a book.
+            <p>
+                <a href="{{ url_for('students_page') }}" class="btn btn-primary">
+                    Register student
+                </a>
+            </p>
+        </div>
+        {% endif %}
+    </div>
+
+    <aside class="issue-side-panel">
+        <div class="issue-side-top">
+            <span class="issue-label">FOLIO / CIRCULATION</span>
+            <div class="issue-big-symbol">↗</div>
+        </div>
+
+        <h2>Every book<br>finds a reader.</h2>
+        <p>Choose the right title, select a registered student and set the return date.</p>
+
+        <div class="issue-side-divider"></div>
+
+        <div class="issue-rule">
+            <span>01</span>
+            <div>
+                <strong>Choose a title</strong>
+                <small>Only available copies can be issued.</small>
+            </div>
+        </div>
+
+        <div class="issue-rule">
+            <span>02</span>
+            <div>
+                <strong>Select a reader</strong>
+                <small>Use a registered student account.</small>
+            </div>
+        </div>
+
+        <div class="issue-rule">
+            <span>03</span>
+            <div>
+                <strong>Set the due date</strong>
+                <small>Track returns through transactions.</small>
+            </div>
+        </div>
+    </aside>
+
+</section>
+
+{% endblock %}

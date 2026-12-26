@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+
+{% block title %}Teacher Dashboard — FOLIO{% endblock %}
+{% block breadcrumb %}My Dashboard{% endblock %}
+
+{% block content %}
+
+<section class="page-heading">
+    <div>
+        <div class="eyebrow">TEACHER WORKSPACE</div>
+        <h1>Welcome, {{ current_user['name'] }}<span style="color:var(--wine)">.</span></h1>
+        <p>Suggest books to your students and track their responses.</p>
+    </div>
+
+    <div class="heading-actions">
+        <a href="{{ url_for('library_3d_page') }}" class="btn btn-3d">
+            <span class="btn-3d-cube" aria-hidden="true">⬡</span> 3D Mode
+        </a>
+        <a href="{{ url_for('my_books_page') }}" class="btn btn-secondary">
+            My books
+        </a>
+    </div>
+</section>
+
+{% include "_ai_recommendations.html" %}
+
+<section class="content-card mb-20">
+    <div class="panel-heading">
+        <div>
+            <div class="eyebrow">RECOMMEND</div>
+            <h2>Suggest a book to a student</h2>
+        </div>
+    </div>
+
+    <form action="{{ url_for('suggest_book') }}" method="POST" class="mt-12">
+        <div class="form-grid">
+            <div class="form-group">
+                <label for="student_id">Student *</label>
+                <select id="student_id" name="student_id" required>
+                    <option value="">Select a student…</option>
+                    {% for s in students %}
+                    <option value="{{ s['id'] }}">{{ s['name'] }} ({{ s['username'] }})</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="book_title">Book title *</label>
+                <input type="text" id="book_title" name="book_title" placeholder="e.g. Clean Code" required>
+            </div>
+
+            <div class="form-group">
+                <label for="book_author">Author</label>
+                <input type="text" id="book_author" name="book_author" placeholder="e.g. Robert C. Martin">
+            </div>
+
+            <div class="form-group">
+                <label for="note">Note</label>
+                <input type="text" id="note" name="note" placeholder="Optional note to the student">
+            </div>
+        </div>
+
+        <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Send suggestion</button>
+        </div>
+    </form>
+</section>
+
+<section class="content-card">
+    <div class="panel-heading">
+        <div>
+            <div class="eyebrow">YOUR SUGGESTIONS</div>
+            <h2>Sent suggestions</h2>
+        </div>
+
+        <span class="badge badge-neutral">{{ suggestions|length }} sent</span>
+    </div>
+
+    {% if suggestions %}
+    <div class="line-list mt-12">
+        {% for s in suggestions %}
+        <div class="line-item">
+            <div class="line-item-top">
+                <div>
+                    <div class="line-item-title">{{ s['book_title'] }}</div>
+                    <div class="line-item-sub">
+                        for {{ s['student_name'] }} · {{ s['created_at'] }}
+                    </div>
+                </div>
+
+                <span
+                    class="badge {{ 'badge-neutral' if s['status'] == 'PENDING' else ('badge-success' if s['status'] == 'ACCEPTED' else 'badge-wine') }}">
+                    {{ s['status']|replace('_', ' ')|title }}
+                </span>
+            </div>
+
+            {% if s['note'] %}
+            <div class="line-item-note">{{ s['note'] }}</div>
+            {% endif %}
+        </div>
+        {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty-state mt-12">
+        <strong>No suggestions sent yet</strong>
+        Use the form above to suggest a book.
+    </div>
+    {% endif %}
+</section>
+
+{% endblock %}

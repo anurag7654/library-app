@@ -1,0 +1,249 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard — FOLIO{% endblock %}
+{% block breadcrumb %}Dashboard{% endblock %}
+
+{% block content %}
+
+<!-- PAGE HEADER -->
+<section class="page-heading">
+    <div>
+        <div class="eyebrow">LIBRARY OVERVIEW</div>
+        <h1>Your library, in focus.</h1>
+        <p>A clear view of your collection, readers and circulation.</p>
+    </div>
+
+    <div class="heading-actions">
+        <a href="{{ url_for('library_3d_page') }}" class="btn btn-3d">
+            <span class="btn-3d-cube" aria-hidden="true">⬡</span> 3D Mode
+        </a>
+        <a href="{{ url_for('books_page') }}" class="btn btn-secondary">
+            Browse books
+        </a>
+        <a href="{{ url_for('issue_page') }}" class="btn btn-primary">
+            <span>＋</span> Issue a book
+        </a>
+    </div>
+</section>
+
+<!-- HERO -->
+<section class="dashboard-hero">
+    <div class="hero-copy">
+        <div class="eyebrow">WELCOME TO FOLIO</div>
+
+        <h1>A world of stories.<br><span>Well organised.</span></h1>
+
+        <p>
+            Manage your collection, support your readers
+            and keep every book accounted for.
+        </p>
+
+        <div class="hero-actions">
+            <a href="{{ url_for('books_page') }}" class="btn btn-accent">
+                Explore collection <span>↗</span>
+            </a>
+            <a href="{{ url_for('transactions_page') }}" class="btn btn-hero-outline">
+                View transactions
+            </a>
+        </div>
+    </div>
+
+    <div class="hero-art hero-minimal-art" aria-hidden="true">
+        <span class="hero-monogram"></span>
+    </div>
+</section>
+
+{% include "_ai_recommendations.html" %}
+
+<!-- ADMIN: CSV EXPORTS -->
+<section class="content-card mb-20">
+    <div class="panel-heading">
+        <div>
+            <div class="eyebrow">DATA EXPORT</div>
+            <h2>Download CSV</h2>
+            <p>Export the data entered through your forms as CSV files.</p>
+        </div>
+    </div>
+
+    <div class="export-grid mt-12">
+        <a class="export-item" href="{{ url_for('export_csv', dataset='books') }}">
+            <span class="export-icon">B</span>
+            <span><strong>Books</strong><small>Collection records</small></span>
+            <span class="export-arrow">↓</span>
+        </a>
+        <a class="export-item" href="{{ url_for('export_csv', dataset='students') }}">
+            <span class="export-icon">S</span>
+            <span><strong>Students</strong><small>Registered readers</small></span>
+            <span class="export-arrow">↓</span>
+        </a>
+        <a class="export-item" href="{{ url_for('export_csv', dataset='transactions') }}">
+            <span class="export-icon">T</span>
+            <span><strong>Transactions</strong><small>Issues, returns & fines</small></span>
+            <span class="export-arrow">↓</span>
+        </a>
+        <a class="export-item" href="{{ url_for('export_csv', dataset='users') }}">
+            <span class="export-icon">U</span>
+            <span><strong>Users</strong><small>Login accounts</small></span>
+            <span class="export-arrow">↓</span>
+        </a>
+        <a class="export-item" href="{{ url_for('export_csv', dataset='suggestions') }}">
+            <span class="export-icon">◈</span>
+            <span><strong>Suggestions</strong><small>Teacher → student</small></span>
+            <span class="export-arrow">↓</span>
+        </a>
+        <a class="export-item" href="{{ url_for('export_csv', dataset='feedback') }}">
+            <span class="export-icon">✉</span>
+            <span><strong>Feedback</strong><small>Student submissions</small></span>
+            <span class="export-arrow">↓</span>
+        </a>
+    </div>
+</section>
+
+<!-- COLLECTION STATISTICS -->
+<section class="section-intro">
+    <div>
+        <div class="eyebrow">AT A GLANCE</div>
+        <h2>Collection overview<span>.</span></h2>
+    </div>
+</section>
+
+<section class="stats-grid">
+
+    <article class="stat-card">
+        <div class="stat-top">
+            <span>Book titles</span>
+            <span class="stat-symbol">B</span>
+        </div>
+
+        <div class="stat-value">{{ total_book_titles }}</div>
+
+        <div class="stat-caption">Unique titles in your collection</div>
+        <div class="stat-bottom-line"></div>
+    </article>
+
+    <article class="stat-card stat-card-wine">
+        <div class="stat-top">
+            <span>Total copies</span>
+            <span class="stat-symbol">C</span>
+        </div>
+
+        <div class="stat-value">{{ total_copies }}</div>
+
+        <div class="stat-caption">Copies registered in the library</div>
+        <div class="stat-bottom-line"></div>
+    </article>
+
+    <article class="stat-card stat-card-lime">
+        <div class="stat-top">
+            <span>Available copies</span>
+            <span class="stat-symbol">A</span>
+        </div>
+
+        <div class="stat-value">{{ available_copies }}</div>
+
+        <div class="stat-caption">Ready to be issued</div>
+        <div class="stat-bottom-line"></div>
+    </article>
+
+    <article class="stat-card">
+        <div class="stat-top">
+            <span>Registered students</span>
+            <span class="stat-symbol">S</span>
+        </div>
+
+        <div class="stat-value">{{ registered_students }}</div>
+
+        <div class="stat-caption">Readers in your library</div>
+        <div class="stat-bottom-line"></div>
+    </article>
+
+</section>
+
+<!-- CIRCULATION AND ACTIONS -->
+<section class="dashboard-lower">
+
+    <article class="panel circulation-panel">
+        <div class="panel-heading">
+            <div>
+                <div class="eyebrow">CIRCULATION</div>
+                <h2>Currently issued</h2>
+                <p>Books that are currently with readers.</p>
+            </div>
+
+            <span class="panel-icon">↗</span>
+        </div>
+
+        <div class="circulation-number">
+            {{ active_issues }}
+            <span>active book issues</span>
+        </div>
+
+        <div class="circulation-divider"></div>
+
+        <div class="circulation-footer">
+            <div>
+                <strong>Track your transactions</strong>
+                <p>Review returns, lost books and fine payments.</p>
+            </div>
+
+            <a href="{{ url_for('transactions_page') }}" class="round-arrow" aria-label="View transactions">↗</a>
+        </div>
+    </article>
+
+    <article class="panel quick-actions-panel">
+        <div class="panel-heading">
+            <div>
+                <div class="eyebrow">SHORTCUTS</div>
+                <h2>Quick actions</h2>
+                <p>Get straight to what you need.</p>
+            </div>
+        </div>
+
+        <a href="{{ url_for('books_page') }}" class="quick-action">
+            <span class="quick-action-icon">B</span>
+
+            <span class="quick-action-copy">
+                <strong>Manage books</strong>
+                <small>Add books and update your collection</small>
+            </span>
+
+            <span class="quick-action-arrow">↗</span>
+        </a>
+
+        <a href="{{ url_for('students_page') }}" class="quick-action">
+            <span class="quick-action-icon">S</span>
+
+            <span class="quick-action-copy">
+                <strong>Manage students</strong>
+                <small>View registered students</small>
+            </span>
+
+            <span class="quick-action-arrow">↗</span>
+        </a>
+
+        <a href="{{ url_for('issue_page') }}" class="quick-action">
+            <span class="quick-action-icon">＋</span>
+
+            <span class="quick-action-copy">
+                <strong>Issue a book</strong>
+                <small>Create a borrowing transaction</small>
+            </span>
+
+            <span class="quick-action-arrow">↗</span>
+        </a>
+
+        <a href="{{ url_for('transactions_page') }}" class="quick-action">
+            <span class="quick-action-icon">T</span>
+
+            <span class="quick-action-copy">
+                <strong>Transaction history</strong>
+                <small>Review issues, returns and fines</small>
+            </span>
+
+            <span class="quick-action-arrow">↗</span>
+        </a>
+    </article>
+
+</section>
+
+{% endblock %}

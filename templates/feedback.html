@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+
+{% block title %}Feedback — FOLIO{% endblock %}
+{% block breadcrumb %}Feedback{% endblock %}
+
+{% block content %}
+
+<section class="page-heading">
+    <div>
+        <div class="eyebrow">YOUR VOICE</div>
+        <h1>Feedback<span style="color:var(--wine)">.</span></h1>
+        <p>Share your thoughts about the library — your feedback matters.</p>
+    </div>
+
+    <a href="{{ url_for('home') }}" class="btn btn-secondary">← Dashboard</a>
+</section>
+
+<section class="content-card mb-20">
+    <div class="panel-heading">
+        <div>
+            <div class="eyebrow">NEW FEEDBACK</div>
+            <h2>Submit feedback</h2>
+        </div>
+    </div>
+
+    <form action="{{ url_for('feedback_page') }}" method="POST" class="mt-12">
+        <div class="form-group">
+            <label for="message">Your feedback *</label>
+            <textarea id="message" name="message" rows="4"
+                      placeholder="What did you like? What could be better?"
+                      required></textarea>
+        </div>
+
+        <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Submit feedback</button>
+        </div>
+    </form>
+</section>
+
+<section class="content-card">
+    <div class="panel-heading">
+        <div>
+            <div class="eyebrow">YOUR FEEDBACK</div>
+            <h2>Feedback history</h2>
+        </div>
+
+        <span class="badge badge-neutral">{{ feedback_list|length }} entries</span>
+    </div>
+
+    {% if feedback_list %}
+    <div class="line-list mt-12">
+        {% for f in feedback_list %}
+        <div class="line-item">
+            <div class="line-item-top">
+                <span class="line-item-title">Feedback</span>
+                <span class="cell-status">{{ f['created_at'] }}</span>
+            </div>
+            <div class="line-item-note">{{ f['message'] }}</div>
+        </div>
+        {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty-state mt-12">
+        <strong>No feedback yet</strong>
+        Your submitted feedback will appear here.
+    </div>
+    {% endif %}
+</section>
+
+{% endblock %}

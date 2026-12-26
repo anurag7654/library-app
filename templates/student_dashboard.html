@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+
+{% block title %}Student Dashboard — FOLIO{% endblock %}
+{% block breadcrumb %}My Dashboard{% endblock %}
+
+{% block content %}
+
+<section class="page-heading">
+    <div>
+        <div class="eyebrow">STUDENT WORKSPACE</div>
+        <h1>Welcome, {{ current_user['name'] }}<span style="color:var(--wine)">.</span></h1>
+        <p>Review book suggestions from your teachers and share feedback.</p>
+    </div>
+
+    <div class="heading-actions">
+        <a href="{{ url_for('library_3d_page') }}" class="btn btn-3d">
+            <span class="btn-3d-cube" aria-hidden="true">⬡</span> 3D Mode
+        </a>
+        <a href="{{ url_for('my_books_page') }}" class="btn btn-secondary">
+            My books
+        </a>
+    </div>
+</section>
+
+{% include "_ai_recommendations.html" %}
+
+<section class="content-card mb-20">
+    <div class="panel-heading">
+        <div>
+            <div class="eyebrow">FROM YOUR TEACHERS</div>
+            <h2>Book suggestions</h2>
+        </div>
+
+        <a href="{{ url_for('suggestions_page') }}" class="btn btn-secondary btn-small">
+            View all
+        </a>
+    </div>
+
+    {% if suggestions %}
+    <div class="line-list mt-12">
+        {% for s in suggestions %}
+        <div class="line-item">
+            <div class="line-item-top">
+                <div>
+                    <div class="line-item-title">{{ s['book_title'] }}</div>
+                    <div class="line-item-sub">
+                        by {{ s['book_author'] or 'Unknown author' }} ·
+                        suggested by {{ s['teacher_name'] }}
+                    </div>
+                </div>
+
+                <span
+                    class="badge {{ 'badge-neutral' if s['status'] == 'PENDING' else ('badge-success' if s['status'] == 'ACCEPTED' else 'badge-wine') }}">
+                    {{ s['status']|replace('_', ' ')|title }}
+                </span>
+            </div>
+
+            {% if s['note'] %}
+            <div class="line-item-note">{{ s['note'] }}</div>
+            {% endif %}
+
+            {% if s['status'] == 'PENDING' %}
+            <div class="line-actions">
+                <form action="{{ url_for('respond_suggestion', suggestion_id=s['id']) }}" method="POST">
+                    <input type="hidden" name="decision" value="ACCEPTED">
+                    <button type="submit" class="btn btn-primary btn-small">Accept</button>
+                </form>
+                <form action="{{ url_for('respond_suggestion', suggestion_id=s['id']) }}" method="POST">
+                    <input type="hidden" name="decision" value="REJECTED">
+                    <button type="submit" class="btn btn-secondary btn-small">Reject</button>
+                </form>
+            </div>
+            {% endif %}
+        </div>
+        {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty-state mt-12">
+        <strong>No suggestions yet</strong>
+        When a teacher suggests a book, it will appear here.
+    </div>
+    {% endif %}
+</section>
+
+<section class="content-card">
+    <div class="panel-heading">
+        <div>
+            <div class="eyebrow">YOUR VOICE</div>
+            <h2>Share feedback</h2>
+        </div>
+    </div>
+
+    <form action="{{ url_for('feedback_page') }}" method="POST" class="mt-12">
+        <div class="form-group">
+            <label for="message">Your feedback</label>
+            <textarea id="message" name="message" rows="3" placeholder="Tell us what you think about the library..."
+                required></textarea>
+        </div>
+
+        <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Submit feedback</button>
+        </div>
+    </form>
+
+    {% if feedback_list %}
+    <div class="line-list mt-12">
+        {% for f in feedback_list %}
+        <div class="line-item">
+            <div class="line-item-top">
+                <span class="line-item-title">Feedback</span>
+                <span class="cell-status">{{ f['created_at'] }}</span>
+            </div>
+            <div class="line-item-note">{{ f['message'] }}</div>
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+</section>
+
+{% endblock %}

@@ -1,0 +1,147 @@
+
+{% extends "base.html" %}
+
+{% block title %}Books — FOLIO{% endblock %}
+{% block breadcrumb %}Books{% endblock %}
+
+{% block content %}
+
+<section class="page-heading">
+    <div>
+        <div class="eyebrow">YOUR COLLECTION</div>
+        <h1>Books<span style="color:var(--wine)">.</span></h1>
+        <p>Manage your titles, authors and available copies.</p>
+    </div>
+
+    <a href="{{ url_for('home') }}" class="btn btn-secondary">
+        ← Dashboard
+    </a>
+</section>
+
+{% if message %}
+<div class="flash-message" role="alert">{{ message }}</div>
+{% endif %}
+
+<section class="content-card mb-20">
+    <div class="panel-heading">
+        <div>
+            <div class="eyebrow">NEW ADDITION</div>
+            <h2>Add a book</h2>
+        </div>
+    </div>
+
+    <form action="{{ url_for('books_page') }}" method="POST">
+        <div class="form-grid">
+            <div class="form-group">
+                <label for="title">Book title *</label>
+                <input type="text" id="title" name="title"
+                       placeholder="Enter book title" required>
+            </div>
+
+            <div class="form-group">
+                <label for="author">Author *</label>
+                <input type="text" id="author" name="author"
+                       placeholder="Enter author name" required>
+            </div>
+
+            <div class="form-group">
+                <label for="isbn">ISBN <span class="text-muted">(optional)</span></label>
+                <input type="text" id="isbn" name="isbn"
+                       placeholder="Enter ISBN">
+            </div>
+
+            <div class="form-group">
+                <label for="total_copies">Total copies *</label>
+                <input type="number" id="total_copies" name="total_copies"
+                       min="1" placeholder="Number of copies" required>
+            </div>
+        </div>
+
+        <div class="form-actions">
+            <button type="submit" class="btn btn-primary">
+                + Add book
+            </button>
+        </div>
+    </form>
+</section>
+
+<section class="content-card">
+    <div class="panel-heading">
+        <div>
+            <div class="eyebrow">LIBRARY INVENTORY</div>
+            <h2>All books</h2>
+        </div>
+
+        <span class="badge badge-neutral">
+            {{ books|length }} records
+        </span>
+    </div>
+
+    <div class="toolbar">
+        <form action="{{ url_for('books_page') }}" method="GET"
+              class="search-form">
+            <input type="search" id="search" name="search"
+                   placeholder="Search title, author or ISBN..."
+                   value="{{ request.args.get('search', '') }}">
+
+            <button type="submit" class="btn btn-primary">Search</button>
+        </form>
+
+        <a href="{{ url_for('books_page') }}" class="btn btn-secondary">
+            Clear
+        </a>
+    </div>
+
+    {% if books %}
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Book details</th>
+                    <th>ISBN</th>
+                    <th>Total copies</th>
+                    <th>Available</th>
+                    <th>Inventory status</th>
+                </tr>
+            </thead>
+
+            <tbody>
+                {% for book in books %}
+                <tr>
+                    <td class="cell-muted">#{{ book["id"] }}</td>
+
+                    <td>
+                        <div class="cell-title">{{ book["title"] }}</div>
+                        <div class="cell-muted">{{ book["author"] }}</div>
+                    </td>
+
+                    <td>{{ book["isbn"] or "—" }}</td>
+
+                    <td>{{ book["total_copies"] }}</td>
+
+                    <td>
+                        <strong>{{ book["available_copies"] }}</strong>
+                    </td>
+
+                    <td>
+                        {% if book["available_copies"] > 0 %}
+                            <span class="badge badge-success">Available</span>
+                        {% else %}
+                            <span class="badge badge-danger">Out of stock</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="empty-state">
+        <strong>No books found</strong>
+        Add a book or try a different search.
+    </div>
+    {% endif %}
+</section>
+
+{% endblock %}

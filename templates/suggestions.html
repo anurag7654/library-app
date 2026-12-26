@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+
+{% block title %}Suggestions — FOLIO{% endblock %}
+{% block breadcrumb %}Suggestions{% endblock %}
+
+{% block content %}
+
+<section class="page-heading">
+    <div>
+        <div class="eyebrow">
+            {% if role == 'student' %}FOR YOU{% elif role == 'teacher' %}YOU SENT{% else %}ALL RECOMMENDATIONS{% endif %}
+        </div>
+        <h1>Suggestions<span style="color:var(--wine)">.</span></h1>
+        <p>
+            {% if role == 'student' %}
+                Book recommendations from your teachers.
+            {% elif role == 'teacher' %}
+                Track the suggestions you have sent to students.
+            {% else %}
+                Every book suggestion across the library.
+            {% endif %}
+        </p>
+    </div>
+
+    <a href="{{ url_for('home') }}" class="btn btn-secondary">← Dashboard</a>
+</section>
+
+<section class="content-card">
+    <div class="panel-heading">
+        <div>
+            <div class="eyebrow">RECOMMENDATIONS</div>
+            <h2>All suggestions</h2>
+        </div>
+
+        <span class="badge badge-neutral">{{ suggestions|length }} records</span>
+    </div>
+
+    {% if suggestions %}
+    <div class="line-list mt-12">
+        {% for s in suggestions %}
+        <div class="line-item">
+            <div class="line-item-top">
+                <div>
+                    <div class="line-item-title">{{ s['book_title'] }}</div>
+                    <div class="line-item-sub">
+                        {% if role == 'student' %}
+                            by {{ s['book_author'] or 'Unknown author' }} ·
+                            suggested by {{ s['teacher_name'] }} ·
+                            {{ s['created_at'] }}
+                        {% elif role == 'teacher' %}
+                            for {{ s['student_name'] }} · {{ s['created_at'] }}
+                        {% else %}
+                            suggested by {{ s['teacher_name'] }} ·
+                            for {{ s['student_name'] }} ·
+                            {{ s['created_at'] }}
+                        {% endif %}
+                    </div>
+                </div>
+
+                <span class="badge {{ 'badge-neutral' if s['status'] == 'PENDING' else ('badge-success' if s['status'] == 'ACCEPTED' else 'badge-wine') }}">
+                    {{ s['status']|replace('_', ' ')|title }}
+                </span>
+            </div>
+
+            {% if s['note'] %}
+            <div class="line-item-note">{{ s['note'] }}</div>
+            {% endif %}
+
+            {% if s['status'] == 'PENDING' and role == 'student' %}
+            <div class="line-actions">
+                <form action="{{ url_for('respond_suggestion', suggestion_id=s['id']) }}"
+                      method="POST">
+                    <input type="hidden" name="decision" value="ACCEPTED">
+                    <button type="submit" class="btn btn-primary btn-small">Accept</button>
+                </form>
+                <form action="{{ url_for('respond_suggestion', suggestion_id=s['id']) }}"
+                      method="POST">
+                    <input type="hidden" name="decision" value="REJECTED">
+                    <button type="submit" class="btn btn-secondary btn-small">Reject</button>
+                </form>
+            </div>
+            {% endif %}
+        </div>
+        {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty-state mt-12">
+        <strong>No suggestions yet</strong>
+        {% if role == 'student' %}
+            When a teacher suggests a book, it will appear here.
+        {% else %}
+            No suggestions have been made yet.
+        {% endif %}
+    </div>
+    {% endif %}
+</section>
+
+{% endblock %}

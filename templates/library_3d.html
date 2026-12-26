@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="theme-color" content="#201f1d">
+    <title>3D Virtual Library — FOLIO</title>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&display=swap"
+        rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/library3d.css') }}">
+
+    {# Offline-safe vendored Three.js r160 via importmap #}
+    <script type="importmap">
+    {
+      "imports": {
+        "three": "{{ url_for('static', filename='vendor/three/three.module.js') }}",
+        "three/addons/": "{{ url_for('static', filename='vendor/three/') }}"
+      }
+    }
+    </script>
+</head>
+
+<body class="sim-body">
+    <div id="library-3d-root" class="sim-root">
+        <div id="scene-canvas" class="scene-canvas"></div>
+
+        <!-- Preloader -->
+        <div id="sim-preloader" class="sim-preloader">
+            <div class="preloader-badge">F.</div>
+            <h2>Entering FOLIO 3D Library…</h2>
+            <p>Arranging real books on the shelves</p>
+        </div>
+
+        <!-- WebGL fallback -->
+        <div id="webgl-fallback" class="sim-modal-backdrop" hidden>
+            <div class="sim-modal">
+                <div class="modal-eyebrow">3D MODE UNAVAILABLE</div>
+                <h2>WebGL is not supported on this device</h2>
+                <p>You can still browse and borrow books normally from your dashboard.</p>
+                <div class="modal-actions">
+                    <a href="{{ url_for('home') }}" class="sim-btn sim-btn-primary">← Back to Dashboard</a>
+                </div>
+            </div>
+        </div>
+
+        <!-- Top-Left Bar: Back + Brand + Live DB stats -->
+        <header class="hud-top-left">
+            <a href="{{ url_for('home') }}" class="hud-back-btn">
+                <span>←</span> Exit 3D
+            </a>
+
+            <div class="hud-brand-pill">
+                <span class="hud-brand-mark">F.</span>
+                <div>
+                    <strong>FOLIO 3D LIBRARY</strong>
+                    <small>{{ user['name'] }} · {{ user['role']|capitalize }}</small>
+                </div>
+            </div>
+
+            <div class="hud-stats-pill">
+                <span><b id="stat-titles">–</b> titles</span>
+                <span class="hud-sep">·</span>
+                <span><b id="stat-avail">–</b> on shelves</span>
+                <span class="hud-sep">·</span>
+                <span><b id="stat-loans">–</b> borrowed</span>
+            </div>
+
+            <div class="objectives-chip" id="objectives-chip" role="status" aria-live="polite">
+                <span class="obj-icon">◆</span>
+                <span id="obj-text" class="obj-text">Loading library…</span>
+            </div>
+        </header>
+
+        <!-- Top-Right: Toolbar + Minimap -->
+        <aside class="hud-top-right">
+            <div class="hud-toolbar">
+                <button id="catalog-toggle-btn" type="button" class="hud-tool-btn" title="Find a book (B)">
+                    <span>⌕</span> Find Book
+                </button>
+                <button id="reset-pos-btn" type="button" class="hud-tool-btn icon-only" title="Return to the entrance">
+                    ⌂
+                </button>
+                <button id="sound-toggle-btn" type="button" class="hud-tool-btn icon-only" title="Mute sound">
+                    🔊
+                </button>
+                <button id="help-toggle-btn" type="button" class="hud-tool-btn icon-only" title="Controls (H)">
+                    ?
+                </button>
+            </div>
+
+            <div class="minimap-card">
+                <div class="minimap-head">
+                    <span>MAP</span>
+                    <small>L = Librarian Desk</small>
+                </div>
+                <div class="compass" title="Facing direction">
+                    <span class="compass-n">N</span>
+                    <span id="compass-needle" class="compass-needle">▲</span>
+                </div>
+                <canvas id="minimap-canvas" width="168" height="168"></canvas>
+            </div>
+        </aside>
+
+        <!-- Bottom-Left: Held Books Tray -->
+        <section class="hud-carry-card">
+            <div class="carry-head">
+                <div>
+                    <span class="carry-eyebrow">IN YOUR ARMS</span>
+                    <h3>Picked books</h3>
+                </div>
+                <span id="carry-count" class="carry-badge">0/5</span>
+            </div>
+
+            <div id="carry-list" class="carry-list">
+                <div class="carry-empty">Walk to a shelf &amp; press <b>E</b> or click a book to pick it up.</div>
+            </div>
+
+            <div class="carry-actions">
+                <button id="drop-book-btn" type="button" class="sim-btn sim-btn-ghost" disabled>
+                    Put back (F)
+                </button>
+                <button id="desk-open-btn" type="button" class="sim-btn sim-btn-accent">
+                    Librarian Desk
+                </button>
+            </div>
+        </section>
+
+        <!-- Bottom-Center: Context Interaction Prompt -->
+        <div id="interact-prompt" class="interact-prompt" hidden>
+            <div id="interact-key" class="interact-key">E</div>
+            <div class="interact-copy">
+                <strong id="interact-text">Pick up book</strong>
+                <small id="interact-sub">Copy #1</small>
+            </div>
+            <button id="interact-btn" type="button" class="interact-action-btn">Pick up</button>
+        </div>
+
+        <!-- Bottom-Right: Compact controls hint + Touch D-pad -->
+        <div class="hud-bottom-right">
+            <div class="controls-legend">
+                <span><kbd>WASD</kbd> Walk</span>
+                <span><kbd>Shift</kbd> Run</span>
+                <span><kbd>Drag</kbd> Orbit</span>
+                <span><kbd>E</kbd> Pick / Borrow</span>
+                <span><kbd>B</kbd> Find</span>
+            </div>
+
+            <div class="touch-dpad" aria-label="Movement controls">
+                <button type="button" data-move="up" class="dpad-btn up" aria-label="Forward">▲</button>
+                <button type="button" data-move="left" class="dpad-btn left" aria-label="Left">◀</button>
+                <button type="button" data-move="down" class="dpad-btn down" aria-label="Backward">▼</button>
+                <button type="button" data-move="right" class="dpad-btn right" aria-label="Right">▶</button>
+            </div>
+        </div>
+
+        <!-- Toast notifications -->
+        <div id="sim-toast" class="sim-toast" role="status" aria-live="polite"></div>
+
+        <!-- Catalog Finder Drawer -->
+        <aside id="catalog-drawer" class="catalog-drawer" hidden>
+            <div class="catalog-head">
+                <div>
+                    <div class="modal-eyebrow">LIBRARY CATALOG</div>
+                    <h2>Find a real book</h2>
+                </div>
+                <button id="catalog-close-btn" type="button" class="modal-close" aria-label="Close">✕</button>
+            </div>
+
+            <input id="catalog-search" type="search" class="catalog-search" placeholder="Search by title or author…">
+            <p class="catalog-hint">Click any book to light up its shelf with a golden beacon and floor guide.</p>
+            <div id="catalog-list" class="catalog-list"></div>
+        </aside>
+
+        <!-- Librarian Desk Borrow Modal -->
+        <div id="borrow-modal" class="sim-modal-backdrop" hidden>
+            <div class="sim-modal" role="dialog" aria-modal="true" aria-labelledby="borrow-modal-title">
+                <div class="modal-head">
+                    <div>
+                        <div class="modal-eyebrow">LIBRARIAN CIRCULATION DESK</div>
+                        <h2 id="borrow-modal-title">Borrow your picked books</h2>
+                    </div>
+                    <button id="borrow-close-btn" type="button" class="modal-close" aria-label="Close">✕</button>
+                </div>
+
+                <p class="modal-sub">
+                    Welcome, <strong>{{ user['name'] }}</strong>! Confirm the real books you carried from the shelves to
+                    check them out.
+                </p>
+
+                <div id="borrow-items" class="borrow-items"></div>
+
+                <div id="borrow-student-wrap" class="modal-field" hidden>
+                    <label for="borrow-student-select">Issue to student <small>(Admin option)</small></label>
+                    <select id="borrow-student-select">
+                        <option value="">Borrow for myself (Admin)</option>
+                    </select>
+                </div>
+
+                <div class="modal-field">
+                    <label for="borrow-due-date">Due date <small>(optional · ₹5/day late fine)</small></label>
+                    <input id="borrow-due-date" type="date">
+                </div>
+
+                <div id="borrow-feedback" class="borrow-feedback"></div>
+
+                <div class="modal-actions">
+                    <a href="{{ url_for('my_books_page') }}" class="sim-btn sim-btn-ghost">Open My Books</a>
+                    <button id="borrow-submit-btn" type="button" class="sim-btn sim-btn-accent">
+                        Confirm &amp; Borrow
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Controls Help Modal -->
+        <div id="help-modal" class="sim-modal-backdrop" hidden>
+            <div class="sim-modal" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
+                <div class="modal-head">
+                    <div>
+                        <div class="modal-eyebrow">CONTROLS &amp; GUIDE</div>
+                        <h2 id="help-modal-title">How to explore FOLIO 3D</h2>
+                    </div>
+                    <button id="help-close-btn" type="button" class="modal-close" aria-label="Close">✕</button>
+                </div>
+
+                <ul class="help-list">
+                    <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or Arrow keys — Walk around the library hall
+                    </li>
+                    <li><kbd>Shift</kbd> — Run faster between aisles</li>
+                    <li><kbd>Mouse Drag</kbd> or <kbd>Q</kbd>/<kbd>C</kbd> — Orbit the camera around your character</li>
+                    <li><kbd>Scroll</kbd> — Zoom camera closer to read book covers</li>
+                    <li><kbd>E</kbd> / <kbd>Space</kbd> / Click — Pick up a book (or talk to the Librarian)</li>
+                    <li><kbd>F</kbd> — Put the last picked book back onto its shelf</li>
+                    <li><kbd>B</kbd> — Open the Catalog Finder to highlight a book's shelf</li>
+                    <li><kbd>Esc</kbd> — Close open menus</li>
+                </ul>
+
+                <p class="modal-sub">
+                    Every book on the shelves matches the <strong>exact real inventory</strong> in your library
+                    database.
+                    Checked-out copies appear as translucent placeholder slots.
+                </p>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        window.__LIBRARY_3D__ = {
+            csrfToken: {{ csrf_token | tojson }},
+        user: {
+            id: {{ user['id'] | tojson }},
+            name: {{ user['name'] | tojson }},
+            role: {{ user['role'] | tojson }},
+            username: {{ user['username'] | tojson }},
+            active_loans: 0
+        },
+        apiBooksUrl: {{ url_for('api_3d_books') | tojson }},
+        apiBorrowUrl: {{ url_for('api_3d_borrow') | tojson }}
+        };
+    </script>
+    <script type="module" src="{{ url_for('static', filename='js/library3d/main.js') }}"></script>
+</body>
+
+</html>
