@@ -23,7 +23,11 @@ from datetime import date
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
-CACHE_PATH = BASE_DIR / "instance" / "ai_cache.json"
+CACHE_PATH = (
+    Path("/tmp/ai_cache.json")
+    if os.environ.get("VERCEL")
+    else BASE_DIR / "instance" / "ai_cache.json"
+)
 
 HTTP_TIMEOUT = 12
 TRENDING_TTL = 6 * 3600        # 6 hours
