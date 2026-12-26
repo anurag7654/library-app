@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+instance/
+.env
+.env.*
+.freebuff/
+.git/
+.vercel/
+tests/
+tools/
+docs/
+*.md
+nul

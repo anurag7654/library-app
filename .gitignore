@@ -23,3 +23,8 @@ instance/
 
 # Stray Windows redirect file
 nul
+
+# Vercel local project state
+.vercel/
+.vercel
+.env*
