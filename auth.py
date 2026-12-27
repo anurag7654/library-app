@@ -6,6 +6,16 @@ from flask import flash, redirect, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from database import get_connection
+from security import (
+    OTP_MAX_ATTEMPTS,
+    OTP_RESEND_COOLDOWN,
+    OTP_TTL_SECONDS,
+    generate_otp,
+    generate_student_code,
+    hash_otp,
+    hash_token,
+    verify_otp_hash,
+)
 
 ROLE_ADMIN = "admin"
 ROLE_STUDENT = "student"
@@ -25,6 +35,31 @@ def get_user_by_username(username):
         connection.close()
 
 
+def get_user_by_email(email):
+    if not email:
+        return None
+    connection = get_connection()
+
+    try:
+        return connection.execute(
+            "SELECT * FROM users WHERE LOWER(email) = LOWER(?)",
+            (email.strip(),),
+        ).fetchone()
+
+    finally:
+        connection.close()
+
+
+def get_user_by_identifier(identifier):
+    """Look up a user by username or email address."""
+    if not identifier:
+        return None
+    ident = identifier.strip()
+    if "@" in ident:
+        return get_user_by_email(ident)
+    return get_user_by_username(ident)
+
+
 def get_user_by_id(user_id):
     connection = get_connection()
 
@@ -38,21 +73,46 @@ def get_user_by_id(user_id):
         connection.close()
 
 
-def create_user(username, password, role, name, student_id=None):
+def create_user(
+    username,
+    password,
+    role,
+    name,
+    student_id=None,
+    email=None,
+    email_verified=0,
+    otp_enabled=0,
+):
     connection = get_connection()
 
     try:
         if get_user_by_username(username):
             return False, "Username already exists. Choose another."
 
+        normalized_email = email.strip().lower() if email else None
+        if normalized_email and get_user_by_email(normalized_email):
+            return False, "An account with this email already exists."
+
         password_hash = generate_password_hash(password, method="pbkdf2:sha256")
 
         connection.execute(
             """
-            INSERT INTO users (username, password_hash, role, name, student_id)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO users (
+                username, password_hash, role, name, student_id,
+                email, email_verified, otp_enabled
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (username, password_hash, role, name, student_id),
+            (
+                username,
+                password_hash,
+                role,
+                name,
+                student_id,
+                normalized_email,
+                1 if email_verified else 0,
+                1 if otp_enabled else 0,
+            ),
         )
         connection.commit()
         return True, "Account created successfully."
@@ -65,16 +125,292 @@ def create_user(username, password, role, name, student_id=None):
         connection.close()
 
 
-def authenticate(username, password):
-    user = get_user_by_username(username)
+def create_verified_user_from_challenge(challenge):
+    """Atomically create a verified student/teacher user (and student record if needed)."""
+    connection = get_connection()
+
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+
+        username = challenge["pending_username"]
+        name = challenge["pending_name"]
+        email = challenge["pending_email"]
+        password_hash = challenge["pending_password_hash"]
+        role = challenge["pending_role"]
+
+        if role not in (ROLE_STUDENT, ROLE_TEACHER):
+            connection.rollback()
+            return None, "Invalid account role."
+
+        existing = connection.execute(
+            "SELECT id FROM users WHERE username = ? OR LOWER(email) = LOWER(?)",
+            (username, email),
+        ).fetchone()
+        if existing:
+            connection.rollback()
+            return None, "Username or email is already registered."
+
+        student_id = None
+        if role == ROLE_STUDENT:
+            # Generate a collision-free student code
+            for _ in range(8):
+                code = generate_student_code()
+                dup = connection.execute(
+                    "SELECT id FROM students WHERE student_code = ?", (code,)
+                ).fetchone()
+                if not dup:
+                    cur = connection.execute(
+                        "INSERT INTO students (student_code, name, course) VALUES (?, ?, ?)",
+                        (code, name, "Registered Online"),
+                    )
+                    student_id = cur.lastrowid
+                    break
+            if student_id is None:
+                connection.rollback()
+                return None, "Could not assign a student ID. Please try again."
+
+        cur = connection.execute(
+            """
+            INSERT INTO users (
+                username, password_hash, role, name, student_id,
+                email, email_verified, otp_enabled
+            )
+            VALUES (?, ?, ?, ?, ?, ?, 1, 1)
+            """,
+            (username, password_hash, role, name, student_id, email),
+        )
+        user_id = cur.lastrowid
+
+        connection.execute(
+            "UPDATE otp_challenges SET used = 1 WHERE id = ?",
+            (challenge["id"],),
+        )
+        user = connection.execute(
+            "SELECT * FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
+        connection.commit()
+        return user, "Account verified and created."
+
+    except Exception:
+        connection.rollback()
+        return None, "Could not create account. Please try again."
+
+    finally:
+        connection.close()
+
+
+def authenticate(identifier, password):
+    user = get_user_by_identifier(identifier)
 
     if user is None:
+        # Constant-ish dummy hash check prevents quick username enumeration timing leaks
+        check_password_hash(
+            "pbkdf2:sha256:260000$dummy$0000000000000000000000000000000000000000000000000000000000000000",
+            password or "",
+        )
         return None
 
     if not check_password_hash(user["password_hash"], password):
         return None
 
     return user
+
+
+# ---------------------------------------------------------------------------
+# Server-side hashed OTP challenges (no plaintext OTP or password in cookies)
+# ---------------------------------------------------------------------------
+
+def create_otp_challenge(
+    purpose,
+    *,
+    user_id=None,
+    pending_username=None,
+    pending_name=None,
+    pending_email=None,
+    pending_password=None,
+    pending_role=None,
+    secret_key=None,
+):
+    """Create a server-side OTP challenge and return (raw_token, raw_otp)."""
+    now = int(time.time())
+    raw_token = secrets.token_urlsafe(32)
+    raw_otp = generate_otp()
+    token_digest = hash_token(raw_token)
+    otp_digest = hash_otp(raw_token, raw_otp, secret_key=secret_key)
+    password_hash = (
+        generate_password_hash(pending_password, method="pbkdf2:sha256")
+        if pending_password is not None
+        else None
+    )
+
+    connection = get_connection()
+    try:
+        # Clean up expired challenges opportunistically
+        connection.execute("DELETE FROM otp_challenges WHERE expires_at < ?", (now - 3600,))
+        connection.execute(
+            """
+            INSERT INTO otp_challenges (
+                token_hash, purpose, user_id,
+                pending_username, pending_name, pending_email,
+                pending_password_hash, pending_role,
+                otp_hash, expires_at, attempts, max_attempts,
+                resend_after, used, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, ?)
+            """,
+            (
+                token_digest,
+                purpose,
+                user_id,
+                pending_username,
+                pending_name,
+                pending_email,
+                password_hash,
+                pending_role,
+                otp_digest,
+                now + OTP_TTL_SECONDS,
+                OTP_MAX_ATTEMPTS,
+                now + OTP_RESEND_COOLDOWN,
+                now,
+            ),
+        )
+        connection.commit()
+        return raw_token, raw_otp
+    finally:
+        connection.close()
+
+
+def get_otp_challenge(raw_token):
+    if not raw_token:
+        return None
+    token_digest = hash_token(raw_token)
+    connection = get_connection()
+    try:
+        return connection.execute(
+            "SELECT * FROM otp_challenges WHERE token_hash = ? AND used = 0",
+            (token_digest,),
+        ).fetchone()
+    finally:
+        connection.close()
+
+
+def resend_otp_challenge(raw_token, secret_key=None):
+    """Rotate OTP hash on an active challenge if cooldown has elapsed.
+
+    Returns (ok, raw_otp_or_none, challenge_or_none, error_or_none, wait_seconds)
+    """
+    challenge = get_otp_challenge(raw_token)
+    if challenge is None:
+        return False, None, None, "Verification session expired. Please start again.", 0
+
+    now = int(time.time())
+    if challenge["expires_at"] < now - 300:
+        return False, None, None, "Verification session expired. Please start again.", 0
+
+    wait = max(0, challenge["resend_after"] - now)
+    if wait > 0:
+        return False, None, challenge, f"Please wait {wait}s before requesting a new code.", wait
+
+    new_otp = generate_otp()
+    new_digest = hash_otp(raw_token, new_otp, secret_key=secret_key)
+
+    connection = get_connection()
+    try:
+        connection.execute(
+            """
+            UPDATE otp_challenges
+            SET otp_hash = ?, expires_at = ?, attempts = 0, resend_after = ?
+            WHERE id = ? AND used = 0
+            """,
+            (new_digest, now + OTP_TTL_SECONDS, now + OTP_RESEND_COOLDOWN, challenge["id"]),
+        )
+        connection.commit()
+        return True, new_otp, challenge, None, 0
+    finally:
+        connection.close()
+
+
+def verify_otp_challenge(raw_token, submitted_otp, secret_key=None):
+    """Verify an OTP against the stored HMAC hash with expiry & attempt limits.
+
+    Returns (ok, challenge_row_or_none, error_message_or_none).
+    Note: for 'login' challenges, marks used=1 atomically upon success.
+    For 'register' challenges, create_verified_user_from_challenge marks used=1.
+    """
+    if not raw_token:
+        return False, None, "Verification session expired. Please start again."
+
+    token_digest = hash_token(raw_token)
+    now = int(time.time())
+
+    connection = get_connection()
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        challenge = connection.execute(
+            "SELECT * FROM otp_challenges WHERE token_hash = ? AND used = 0",
+            (token_digest,),
+        ).fetchone()
+
+        if challenge is None:
+            connection.rollback()
+            return False, None, "Verification session expired. Please start again."
+
+        if challenge["expires_at"] < now:
+            connection.execute("UPDATE otp_challenges SET used = 1 WHERE id = ?", (challenge["id"],))
+            connection.commit()
+            return False, None, "This verification code has expired. Please request a new one."
+
+        if challenge["attempts"] >= challenge["max_attempts"]:
+            connection.execute("UPDATE otp_challenges SET used = 1 WHERE id = ?", (challenge["id"],))
+            connection.commit()
+            return False, None, "Too many incorrect attempts. Please start again."
+
+        if not verify_otp_hash(raw_token, submitted_otp, challenge["otp_hash"], secret_key=secret_key):
+            new_attempts = challenge["attempts"] + 1
+            if new_attempts >= challenge["max_attempts"]:
+                connection.execute(
+                    "UPDATE otp_challenges SET attempts = ?, used = 1 WHERE id = ?",
+                    (new_attempts, challenge["id"]),
+                )
+                connection.commit()
+                return False, None, "Too many incorrect attempts. Please start again."
+
+            connection.execute(
+                "UPDATE otp_challenges SET attempts = ? WHERE id = ?",
+                (new_attempts, challenge["id"]),
+            )
+            connection.commit()
+            left = challenge["max_attempts"] - new_attempts
+            return False, challenge, f"Incorrect code. {left} attempt(s) remaining."
+
+        if challenge["purpose"] == "login":
+            connection.execute(
+                "UPDATE otp_challenges SET used = 1 WHERE id = ?",
+                (challenge["id"],),
+            )
+
+        connection.commit()
+        return True, challenge, None
+    except Exception:
+        connection.rollback()
+        return False, None, "Verification failed. Please try again."
+    finally:
+        connection.close()
+
+
+def invalidate_otp_challenge(raw_token):
+    if not raw_token:
+        return
+    token_digest = hash_token(raw_token)
+    connection = get_connection()
+    try:
+        connection.execute(
+            "UPDATE otp_challenges SET used = 1 WHERE token_hash = ?",
+            (token_digest,),
+        )
+        connection.commit()
+    finally:
+        connection.close()
 
 
 def login_required(view):

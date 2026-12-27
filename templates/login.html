@@ -1,17 +1,18 @@
-{# Standalone login page (no navbar). M1: plain, accessible, works with
-JS disabled. Later milestones wrap this same form in the 3D book.
-The form posts to /login (same route) and carries the session CSRF
-token plus an optional safe "next" target. #}
+{# Upgraded FOLIO Sign In / Register / Email OTP page.
+   Works identically as:
+   - Progressive-enhanced 3D Living Bookshelf open-book spread (WebGL + CSS3D)
+   - Standalone accessible parchment card (no3d / mobile / reduced-motion)
+   - Plain HTML POST forms when JS is disabled #}
 <!DOCTYPE html>
 <html lang="en">
 
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Sign In — The Living Bookshelf</title>
+    <title>Sign In &amp; Register — FOLIO Library</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/login.css') }}">
 
-    {# Self-hosted three.js via an importmap (no CDN at runtime; offline-safe). #}
+    {# Self-hosted three.js & gsap via importmap (offline-safe). #}
     <script type="importmap">
     {
       "imports": {
@@ -24,92 +25,206 @@ token plus an optional safe "next" target. #}
 </head>
 
 <body class="login-body">
-    {# 3D canvas sits behind the DOM card; aria-hidden because it is decorative. #}
     <div id="bookshelf-3d" aria-hidden="true"></div>
-
-    {# Preloader (dimmed bookmark) that fades once the first frame renders. #}
     <div id="book-preloader" aria-hidden="true"><span></span></div>
 
-    {# Keyboard / screen-reader door into the same journey. #}
     <button class="hero-open-btn" aria-label="Open the book to sign in">Open the book</button>
-
-    <p class="hero-hint" aria-hidden="true">Click the glowing book to sign in</p>
-
+    <p class="hero-hint" aria-hidden="true">Click the glowing book to sign in or register</p>
     <button class="intro-skip" type="button">Skip intro</button>
 
     <main class="login-stage">
         <section class="login-card" aria-labelledby="login-title">
-            <header class="login-head">
-                <div class="login-emblem" aria-hidden="true">L</div>
-                <h1 id="login-title" class="login-title">Librarian Sign-in</h1>
-                <p class="login-sub">Welcome back to the shelves.</p>
-            </header>
+            <div class="auth-widget"
+                data-initial-tab="{{ active_tab or 'login' }}"
+                data-active-view="{{ active_tab or 'login' }}"
+                data-otp-expires="{{ otp_context['expires_in'] if otp_context else 300 }}"
+                data-otp-resend="{{ otp_context['resend_in'] if otp_context else 45 }}">
 
-            {# Live error region announced to screen readers. #}
-            <div class="flash-region" aria-live="assertive">
-                {% with messages = get_flashed_messages(with_categories=true) %}
-                {% for category, message in messages %}
-                <div class="flash-message {{ category }}">{{ message }}</div>
-                {% endfor %}
-                {% endwith %}
+                <header class="login-head">
+                    <div class="login-emblem" aria-hidden="true">F.</div>
+                    <h1 id="login-title" class="login-title">FOLIO Library</h1>
+                    <p class="login-sub">Sign in or create your reader account.</p>
+                </header>
+
+                {# Animated Login / Register tab switcher #}
+                <div class="auth-tabs" role="tablist" aria-label="Authentication mode"
+                    {% if active_tab == 'otp' %}hidden{% endif %}>
+                    <button type="button" role="tab" class="auth-tab {% if active_tab != 'register' %}is-active{% endif %}"
+                        data-auth-tab="login" aria-selected="{{ 'true' if active_tab != 'register' else 'false' }}">
+                        Sign In
+                    </button>
+                    <button type="button" role="tab" class="auth-tab {% if active_tab == 'register' %}is-active{% endif %}"
+                        data-auth-tab="register" aria-selected="{{ 'true' if active_tab == 'register' else 'false' }}">
+                        Register
+                    </button>
+                </div>
+
+                {# Accessible live error / success region #}
+                <div class="flash-region" aria-live="assertive">
+                    {% with messages = get_flashed_messages(with_categories=true) %}
+                    {% for category, message in messages %}
+                    <div class="flash-message {{ category }}">{{ message }}</div>
+                    {% endfor %}
+                    {% endwith %}
+                </div>
+
+                <div class="security-guard-note" role="alert" hidden></div>
+
+                {% if remaining and remaining > 0 %}
+                <p class="lockout-note" role="status">
+                    Too many failed attempts. Retry in
+                    <strong id="lockout-seconds">{{ remaining }}</strong>s.
+                </p>
+                {% endif %}
+
+                {# ---------------- SIGN IN FORM ---------------- #}
+                <div data-auth-view="login" {% if active_tab in ('register', 'otp') %}hidden{% endif %}>
+                    <form class="login-form" action="{{ url_for('login', next=request.args.get('next')) }}" method="POST" autocomplete="on">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+                        <div class="field">
+                            <label for="username">Username or Email</label>
+                            <input type="text" id="username" name="username" class="field-input"
+                                autocomplete="username" maxlength="254" placeholder="Enter username or email" required>
+                        </div>
+
+                        <div class="field">
+                            <label for="password">Password</label>
+                            <div class="password-wrap">
+                                <input type="password" id="password" name="password" class="field-input"
+                                    autocomplete="current-password" maxlength="128" placeholder="Your password" required>
+                                <button type="button" class="password-toggle" data-toggle-password="#password"
+                                    aria-label="Show password">Show</button>
+                            </div>
+                        </div>
+
+                        <label class="otp-check-row">
+                            <input type="checkbox" name="use_otp" value="1">
+                            <span>Verify sign-in with Email OTP (2FA)</span>
+                        </label>
+
+                        <button type="submit" class="seal-btn">Sign in</button>
+                    </form>
+                </div>
+
+                {# ---------------- REGISTER FORM ---------------- #}
+                <div data-auth-view="register" {% if active_tab != 'register' %}hidden{% endif %}>
+                    <form class="register-form" action="{{ url_for('register', next=request.args.get('next')) }}" method="POST" autocomplete="on">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+                        <div class="role-picker" role="radiogroup" aria-label="Account type">
+                            <label class="role-pill">
+                                <input type="radio" name="role" value="student" checked>
+                                <span>Student</span>
+                            </label>
+                            <label class="role-pill">
+                                <input type="radio" name="role" value="teacher">
+                                <span>Teacher</span>
+                            </label>
+                        </div>
+
+                        <div class="field-row">
+                            <div class="field">
+                                <label for="reg-name">Full name</label>
+                                <input type="text" id="reg-name" name="name" class="field-input"
+                                    autocomplete="name" minlength="2" maxlength="80" placeholder="Your full name" required>
+                            </div>
+                            <div class="field">
+                                <label for="reg-username">Username</label>
+                                <input type="text" id="reg-username" name="username" class="field-input"
+                                    autocomplete="username" minlength="3" maxlength="32"
+                                    pattern="[A-Za-z0-9._-]{3,32}"
+                                    title="3–32 chars: letters, numbers, . _ -"
+                                    placeholder="e.g. anurag.01" required>
+                            </div>
+                        </div>
+
+                        <div class="field">
+                            <label for="reg-email">Email address <small>(for OTP verification)</small></label>
+                            <input type="email" id="reg-email" name="email" class="field-input"
+                                autocomplete="email" maxlength="254" placeholder="you@example.com" required>
+                        </div>
+
+                        <div class="field-row">
+                            <div class="field">
+                                <label for="reg-password">Password</label>
+                                <div class="password-wrap">
+                                    <input type="password" id="reg-password" name="password" class="field-input"
+                                        autocomplete="new-password" minlength="8" maxlength="128"
+                                        placeholder="Min 8 chars" required>
+                                    <button type="button" class="password-toggle" data-toggle-password="#reg-password"
+                                        aria-label="Show password">Show</button>
+                                </div>
+                            </div>
+                            <div class="field">
+                                <label for="reg-confirm">Confirm</label>
+                                <input type="password" id="reg-confirm" name="confirm_password" class="field-input"
+                                    autocomplete="new-password" minlength="8" maxlength="128"
+                                    placeholder="Repeat password" required>
+                            </div>
+                        </div>
+
+                        <div class="pw-strength" aria-live="polite">
+                            <div class="pw-strength-track">
+                                <div id="pw-strength-fill" class="pw-strength-fill"></div>
+                            </div>
+                            <div class="pw-strength-meta">
+                                <span id="rule-len" class="pw-rule">8+ chars</span>
+                                <span id="rule-mix" class="pw-rule">Letter + number</span>
+                                <span id="pw-strength-label" class="pw-label"></span>
+                            </div>
+                        </div>
+
+                        <button type="submit" class="seal-btn">Send Email OTP &amp; Register</button>
+                    </form>
+                </div>
+
+                {# ---------------- OTP VERIFICATION STEP ---------------- #}
+                <div data-auth-view="otp" {% if active_tab != 'otp' %}hidden{% endif %}>
+                    <form class="otp-form" action="{{ url_for('verify_otp') }}" method="POST" autocomplete="one-time-code">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                        <input type="hidden" id="otp-hidden-value" name="otp" value="">
+
+                        <div class="otp-head-box">
+                            <span class="otp-badge">EMAIL VERIFICATION</span>
+                            <p class="otp-desc">
+                                Enter the 6-digit code sent to
+                                <strong id="otp-masked-email">{{ otp_context['masked_email'] if otp_context else '***' }}</strong>
+                            </p>
+                            <p class="otp-meta">
+                                Expires in <strong id="otp-countdown">5:00</strong>
+                            </p>
+                        </div>
+
+                        <div class="otp-grid" aria-label="6-digit verification code">
+                            {% for i in range(6) %}
+                            <input type="text" class="otp-digit" inputmode="numeric" pattern="[0-9]"
+                                maxlength="1" aria-label="Digit {{ i + 1 }}"
+                                {% if i == 0 %}autocomplete="one-time-code"{% endif %}>
+                            {% endfor %}
+                        </div>
+
+                        <button type="submit" class="seal-btn">Verify &amp; Continue</button>
+
+                        <div class="otp-actions">
+                            <button type="button" id="otp-resend-btn" class="text-link-btn"
+                                data-url="{{ url_for('resend_otp') }}">Resend code</button>
+                            <button type="button" id="otp-cancel-btn" class="text-link-btn"
+                                data-url="{{ url_for('cancel_otp') }}">Back to Sign In</button>
+                        </div>
+                    </form>
+                </div>
+
+                <footer class="security-foot" aria-label="Security protections">
+                    <span class="shield-dot" aria-hidden="true"></span>
+                    Protected · PBKDF2 Hashing · CSRF · Script Guard · Email OTP
+                </footer>
             </div>
-
-            {# Lockout countdown (non-zero only while throttled). #}
-            {% if remaining and remaining > 0 %}
-            <p class="lockout-note" role="status">
-                Too many failed attempts. Retry in
-                <strong id="lockout-seconds">{{ remaining }}</strong>s.
-            </p>
-            {% endif %}
-
-            <form class="login-form" action="{{ url_for('login', next=request.args.get('next')) }}" method="POST">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-
-                <div class="field">
-                    <label for="username">Username</label>
-                    {# No autofocus here: in 3D mode focus lands on username only after the
-                    settle animation (timeline → formPanel.focus()); in the no3d fallback
-                    main.js focuses it on load so keyboard users never lose the door. #}
-                    <input type="text" id="username" name="username" class="field-input" autocomplete="username"
-                        placeholder="Your username" required>
-                </div>
-
-                <div class="field">
-                    <label for="password">Password</label>
-                    <div class="password-wrap">
-                        <input type="password" id="password" name="password" class="field-input"
-                            autocomplete="current-password" placeholder="Your password" required>
-                        <button type="button" class="password-toggle" data-toggle-password="#password"
-                            aria-label="Show password">Show</button>
-                    </div>
-                </div>
-
-                <button type="submit" class="seal-btn">
-                    Sign in
-                </button>
-            </form>
-
         </section>
     </main>
 
-    {# The 3D bootstrap — starts only when WebGL is available and motion is
-    preferred; otherwise main.js adds .no3d and the card stays usable. #}
     <script type="module" src="{{ url_for('static', filename='js/login/main.js') }}"></script>
-
-    <script type="module">
-        // Password show/hide toggle (progressive enhancement only — the
-        // form works fully without it).
-        const toggle = document.querySelector("[data-toggle-password]");
-        if (toggle) {
-            const input = document.querySelector(toggle.dataset.togglePassword);
-            toggle.addEventListener("click", () => {
-                const showing = input.type === "password";
-                input.type = showing ? "text" : "password";
-                toggle.textContent = showing ? "Hide" : "Show";
-                toggle.setAttribute("aria-label", showing ? "Hide password" : "Show password");
-            });
-        }
-    </script>
+    <script type="module" src="{{ url_for('static', filename='js/login/authUI.js') }}"></script>
 </body>
 
 </html>

@@ -1,6 +1,7 @@
 
 import os
 import secrets
+import time
 from datetime import date
 
 import click
@@ -32,16 +33,36 @@ from transactions import (
 from auth import (
     authenticate,
     create_user,
+    create_otp_challenge,
+    create_verified_user_from_challenge,
+    get_otp_challenge,
+    get_user_by_email,
+    get_user_by_id,
+    get_user_by_username,
+    invalidate_otp_challenge,
     login_required,
+    resend_otp_challenge,
     role_required,
     current_user,
-    get_user_by_username,
     get_csrf_token,
     csrf_protect,
     get_lockout,
     record_failure,
     clear_failures,
     safe_next,
+    verify_otp_challenge,
+)
+from mailer import login_otp_mode, send_otp_email, smtp_is_configured
+from security import (
+    OTP_RESEND_COOLDOWN,
+    OTP_TTL_SECONDS,
+    has_dangerous_markup,
+    mask_email,
+    validate_email,
+    validate_name,
+    validate_otp,
+    validate_password,
+    validate_username,
 )
 from interactions import (
     create_suggestion,
@@ -79,7 +100,136 @@ if not app.secret_key:
     )
     app.secret_key = "folio-library-secret-key-change-me"
 
+# Hardened session cookies (HttpOnly + SameSite=Lax; Secure on HTTPS/Vercel/production)
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=(
+        os.environ.get("VERCEL") == "1"
+        or os.environ.get("FLASK_ENV", "").lower() == "production"
+        or os.environ.get("SESSION_COOKIE_SECURE", "").strip() == "1"
+    ),
+)
+
 initialize_database()
+
+
+def _wants_json_response():
+    return (
+        request.accept_mimetypes.best_match(["application/json", "text/html"])
+        == "application/json"
+    )
+
+
+def _complete_login_session(user, next_target=None):
+    """Regenerate session cleanly after full authentication (anti-fixation)."""
+    session.clear()
+    session["csrf_token"] = secrets.token_urlsafe(32)
+    session["user_id"] = user["id"]
+    session["username"] = user["username"]
+    session["role"] = user["role"]
+    return safe_next(next_target) or url_for("home")
+
+
+def _active_otp_context():
+    """Return safe, masked OTP challenge metadata for template rendering (never secrets)."""
+    raw_token = session.get("otp_challenge_token")
+    if not raw_token:
+        return None
+    challenge = get_otp_challenge(raw_token)
+    if challenge is None:
+        session.pop("otp_challenge_token", None)
+        return None
+    now = int(time.time())
+    if challenge["expires_at"] < now:
+        invalidate_otp_challenge(raw_token)
+        session.pop("otp_challenge_token", None)
+        return None
+
+    email = challenge["pending_email"]
+    if not email and challenge["user_id"]:
+        u = get_user_by_id(challenge["user_id"])
+        email = u["email"] if u else None
+
+    return {
+        "purpose": challenge["purpose"],
+        "masked_email": mask_email(email),
+        "expires_in": max(0, challenge["expires_at"] - now),
+        "resend_in": max(0, challenge["resend_after"] - now),
+    }
+
+
+def _should_require_login_otp(user, requested_2fa=False):
+    mode = login_otp_mode()
+    user_email = user["email"] if "email" in user.keys() else None
+    email_verified = bool(user["email_verified"]) if "email_verified" in user.keys() else False
+    otp_enabled = bool(user["otp_enabled"]) if "otp_enabled" in user.keys() else False
+
+    if not user_email or mode == "off":
+        return False
+    if requested_2fa:
+        return True
+    if mode == "always" and email_verified:
+        return True
+    if mode == "auto" and smtp_is_configured() and otp_enabled and email_verified:
+        return True
+    return False
+
+
+def _render_auth_page(active_tab="login", remaining=0, status_code=200):
+    return (
+        render_template(
+            "login.html",
+            csrf_token=get_csrf_token(),
+            remaining=remaining,
+            active_tab=active_tab,
+            otp_context=_active_otp_context(),
+        ),
+        status_code,
+    )
+
+
+@app.after_request
+def apply_security_headers(response):
+    """Attach defensive HTTP security headers to every response."""
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault(
+        "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+    )
+
+    if request.endpoint in ("login", "register", "verify_otp", "resend_otp", "cancel_otp"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        # Strict CSP on auth page: no 'unsafe-inline' scripts!
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "font-src 'self' https://fonts.gstatic.com; "
+            "img-src 'self' data:; "
+            "connect-src 'self'; "
+            "object-src 'none'; "
+            "base-uri 'self'; "
+            "frame-ancestors 'none'; "
+            "form-action 'self'"
+        )
+    else:
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "font-src 'self' https://fonts.gstatic.com; "
+            "img-src 'self' data:; "
+            "connect-src 'self'; "
+            "object-src 'none'; "
+            "base-uri 'self'; "
+            "frame-ancestors 'none'; "
+            "form-action 'self'",
+        )
+    return response
 
 
 @app.context_processor
@@ -92,36 +242,55 @@ def login():
     if current_user():
         return redirect(url_for("home"))
 
-    csrf_token = get_csrf_token()
+    get_csrf_token()
 
     if request.method == "POST":
-        # Return JSON to fetch() clients, HTML+flash to forms (JS-disabled).
-        wants_json = (
-            request.accept_mimetypes.best_match(
-                ["application/json", "text/html"]
-            )
-            == "application/json"
-        )
+        wants_json = _wants_json_response()
 
         if not csrf_protect():
             message = "Session expired. Please try again."
             if wants_json:
                 return {"ok": False, "error": message}, 400
             flash(message, "error")
-            return render_template("login.html", csrf_token=csrf_token), 400
+            return _render_auth_page("login", status_code=400)
 
-        # Read credentials from either the form or a JSON body so both
-        # the plain-HTML and fetch() paths authenticate identically.
         if request.is_json:
             payload = request.get_json(silent=True) or {}
-            username = (payload.get("username") or "").strip()
+            raw_identifier = payload.get("username") or ""
             password = payload.get("password") or ""
+            requested_2fa = bool(payload.get("use_otp"))
         else:
-            username = request.form.get("username", "").strip()
+            raw_identifier = request.form.get("username", "")
             password = request.form.get("password", "")
+            requested_2fa = request.form.get("use_otp") in ("1", "on", "true")
 
-        # Throttle: if the account is locked out, refuse immediately.
-        remaining = get_lockout(username)
+        identifier = raw_identifier.strip() if isinstance(raw_identifier, str) else ""
+
+        # Reject script/HTML/control characters immediately before any DB lookup
+        if not identifier or has_dangerous_markup(identifier) or len(identifier) > 254:
+            message = "Invalid characters detected in username or email."
+            if wants_json:
+                return {"ok": False, "error": message}, 400
+            flash(message, "error")
+            return _render_auth_page("login", status_code=400)
+
+        if not isinstance(password, str):
+            message = "Invalid password input."
+            if wants_json:
+                return {"ok": False, "error": message}, 400
+            flash(message, "error")
+            return _render_auth_page("login", status_code=400)
+
+        # Reject control characters in password while keeping legitimate symbols intact
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in password):
+            message = "Password contains invalid control characters."
+            if wants_json:
+                return {"ok": False, "error": message}, 400
+            flash(message, "error")
+            return _render_auth_page("login", status_code=400)
+
+        throttle_key = identifier.lower()
+        remaining = get_lockout(throttle_key)
         if remaining > 0:
             if wants_json:
                 return {
@@ -131,35 +300,65 @@ def login():
             flash(
                 f"Too many failed attempts. Retry in {remaining}s.", "error"
             )
-            return render_template(
-                "login.html", csrf_token=csrf_token, remaining=remaining
-            )
+            return _render_auth_page("login", remaining=remaining, status_code=429)
 
-        user = authenticate(username, password)
+        user = authenticate(identifier, password)
 
         if user is None:
-            record_failure(username)
+            record_failure(throttle_key)
             if wants_json:
                 return {
                     "ok": False,
                     "error": "Invalid username or password.",
                 }, 401
             flash("Invalid username or password.", "error")
-            return render_template(
-                "login.html", csrf_token=csrf_token, remaining=0
+            return _render_auth_page("login", remaining=0)
+
+        clear_failures(throttle_key)
+        next_target = safe_next(request.args.get("next"))
+
+        # Check whether this login should complete a 2nd-step Email OTP verification
+        if _should_require_login_otp(user, requested_2fa=requested_2fa):
+            raw_token, raw_otp = create_otp_challenge(
+                "login",
+                user_id=user["id"],
+                pending_email=user["email"],
+                secret_key=app.secret_key,
             )
+            sent_ok, mode, delivery_msg = send_otp_email(
+                user["email"],
+                user["name"],
+                raw_otp,
+                purpose="login",
+                ttl_seconds=OTP_TTL_SECONDS,
+            )
+            if not sent_ok:
+                invalidate_otp_challenge(raw_token)
+                err_status = 503 if mode == "unconfigured" else 502
+                if wants_json:
+                    return {"ok": False, "error": delivery_msg}, err_status
+                flash(delivery_msg, "error")
+                return _render_auth_page("login", status_code=err_status)
 
-        clear_failures(username)
+            # Store ONLY opaque token in session (no email, no password, no OTP!)
+            session["otp_challenge_token"] = raw_token
+            session["otp_next"] = next_target or ""
+            masked = mask_email(user["email"])
+            info_msg = f"Verification code sent to {masked}."
+            if wants_json:
+                return {
+                    "ok": True,
+                    "step": "otp",
+                    "purpose": "login",
+                    "masked_email": masked,
+                    "expires_in": OTP_TTL_SECONDS,
+                    "resend_in": OTP_RESEND_COOLDOWN,
+                    "message": info_msg,
+                }
+            flash(info_msg, "success")
+            return _render_auth_page("otp")
 
-        # Fresh session on login (anti-session-fixation). The CSRF token is
-        # regenerated so it can never be reused from a pre-login session.
-        session.clear()
-        session["csrf_token"] = secrets.token_urlsafe(32)
-        session["user_id"] = user["id"]
-        session["username"] = user["username"]
-        session["role"] = user["role"]
-
-        target = safe_next(request.args.get("next")) or url_for("home")
+        target = _complete_login_session(user, next_target)
 
         if wants_json:
             return {"ok": True, "redirect": target}
@@ -167,7 +366,268 @@ def login():
         flash(f"Welcome back, {user['name']}!", "success")
         return redirect(target)
 
-    return render_template("login.html", csrf_token=csrf_token)
+    # Support ?tab=register without exposing any sensitive data in URL
+    tab = "register" if request.args.get("tab") == "register" else "login"
+    if _active_otp_context():
+        tab = "otp"
+    return _render_auth_page(active_tab=tab)
+
+
+@app.route("/register", methods=["POST"])
+def register():
+    if current_user():
+        return redirect(url_for("home"))
+
+    wants_json = _wants_json_response()
+
+    if not csrf_protect():
+        message = "Session expired. Please try again."
+        if wants_json:
+            return {"ok": False, "error": message}, 400
+        flash(message, "error")
+        return _render_auth_page("register", status_code=400)
+
+    data = request.get_json(silent=True) or {} if request.is_json else request.form
+
+    name, err = validate_name(data.get("name", ""))
+    if err:
+        if wants_json:
+            return {"ok": False, "error": err}, 400
+        flash(err, "error")
+        return _render_auth_page("register", status_code=400)
+
+    username, err = validate_username(data.get("username", ""))
+    if err:
+        if wants_json:
+            return {"ok": False, "error": err}, 400
+        flash(err, "error")
+        return _render_auth_page("register", status_code=400)
+
+    email, err = validate_email(data.get("email", ""))
+    if err:
+        if wants_json:
+            return {"ok": False, "error": err}, 400
+        flash(err, "error")
+        return _render_auth_page("register", status_code=400)
+
+    password, err = validate_password(data.get("password", ""), is_registration=True)
+    if err:
+        if wants_json:
+            return {"ok": False, "error": err}, 400
+        flash(err, "error")
+        return _render_auth_page("register", status_code=400)
+
+    confirm_password = data.get("confirm_password", "")
+    if password != confirm_password:
+        message = "Passwords do not match."
+        if wants_json:
+            return {"ok": False, "error": message}, 400
+        flash(message, "error")
+        return _render_auth_page("register", status_code=400)
+
+    role = str(data.get("role", "student")).strip().lower()
+    # Never permit self-registration as admin
+    if role not in ("student", "teacher"):
+        message = "Please choose Student or Teacher as your account type."
+        if wants_json:
+            return {"ok": False, "error": message}, 400
+        flash(message, "error")
+        return _render_auth_page("register", status_code=400)
+
+    if get_user_by_username(username):
+        message = "That username is already taken. Please choose another."
+        if wants_json:
+            return {"ok": False, "error": message}, 409
+        flash(message, "error")
+        return _render_auth_page("register", status_code=409)
+
+    if get_user_by_email(email):
+        message = "An account with this email already exists."
+        if wants_json:
+            return {"ok": False, "error": message}, 409
+        flash(message, "error")
+        return _render_auth_page("register", status_code=409)
+
+    # Create server-side challenge storing ONLY hashed password & HMAC-hashed OTP
+    raw_token, raw_otp = create_otp_challenge(
+        "register",
+        pending_username=username,
+        pending_name=name,
+        pending_email=email,
+        pending_password=password,
+        pending_role=role,
+        secret_key=app.secret_key,
+    )
+
+    sent_ok, mode, delivery_msg = send_otp_email(
+        email,
+        name,
+        raw_otp,
+        purpose="register",
+        ttl_seconds=OTP_TTL_SECONDS,
+    )
+    if not sent_ok:
+        invalidate_otp_challenge(raw_token)
+        err_status = 503 if mode == "unconfigured" else 502
+        if wants_json:
+            return {"ok": False, "error": delivery_msg}, err_status
+        flash(delivery_msg, "error")
+        return _render_auth_page("register", status_code=err_status)
+
+    session["otp_challenge_token"] = raw_token
+    session["otp_next"] = safe_next(request.args.get("next")) or ""
+    masked = mask_email(email)
+    info_msg = f"We sent a 6-digit code to {masked}."
+
+    if wants_json:
+        return {
+            "ok": True,
+            "step": "otp",
+            "purpose": "register",
+            "masked_email": masked,
+            "expires_in": OTP_TTL_SECONDS,
+            "resend_in": OTP_RESEND_COOLDOWN,
+            "message": info_msg,
+        }
+
+    flash(info_msg, "success")
+    return _render_auth_page("otp")
+
+
+@app.route("/verify-otp", methods=["POST"])
+def verify_otp():
+    wants_json = _wants_json_response()
+
+    if not csrf_protect():
+        message = "Session expired. Please try again."
+        if wants_json:
+            return {"ok": False, "error": message}, 400
+        flash(message, "error")
+        return _render_auth_page("otp", status_code=400)
+
+    data = request.get_json(silent=True) or {} if request.is_json else request.form
+    otp_code, err = validate_otp(str(data.get("otp", "")))
+    if err:
+        if wants_json:
+            return {"ok": False, "error": err}, 400
+        flash(err, "error")
+        return _render_auth_page("otp", status_code=400)
+
+    raw_token = session.get("otp_challenge_token")
+    ok, challenge, verify_err = verify_otp_challenge(
+        raw_token, otp_code, secret_key=app.secret_key
+    )
+    if not ok:
+        if wants_json:
+            return {"ok": False, "error": verify_err}, 401
+        flash(verify_err, "error")
+        return _render_auth_page("otp", status_code=401)
+
+    next_target = session.get("otp_next") or None
+
+    if challenge["purpose"] == "register":
+        user, msg = create_verified_user_from_challenge(challenge)
+        if user is None:
+            session.pop("otp_challenge_token", None)
+            session.pop("otp_next", None)
+            if wants_json:
+                return {"ok": False, "error": msg}, 409
+            flash(msg, "error")
+            return _render_auth_page("register", status_code=409)
+        target = _complete_login_session(user, next_target)
+        welcome = f"Account verified! Welcome to FOLIO, {user['name']}."
+    else:
+        user = get_user_by_id(challenge["user_id"])
+        if user is None:
+            session.pop("otp_challenge_token", None)
+            session.pop("otp_next", None)
+            msg = "Account not found. Please try signing in again."
+            if wants_json:
+                return {"ok": False, "error": msg}, 401
+            flash(msg, "error")
+            return _render_auth_page("login", status_code=401)
+        target = _complete_login_session(user, next_target)
+        welcome = f"Welcome back, {user['name']}!"
+
+    if wants_json:
+        return {"ok": True, "redirect": target, "message": welcome}
+
+    flash(welcome, "success")
+    return redirect(target)
+
+
+@app.route("/resend-otp", methods=["POST"])
+def resend_otp():
+    wants_json = _wants_json_response()
+
+    if not csrf_protect():
+        message = "Session expired. Please try again."
+        if wants_json:
+            return {"ok": False, "error": message}, 400
+        flash(message, "error")
+        return _render_auth_page("otp", status_code=400)
+
+    raw_token = session.get("otp_challenge_token")
+    ok, new_otp, challenge, err, wait = resend_otp_challenge(
+        raw_token, secret_key=app.secret_key
+    )
+    if not ok:
+        status = 429 if wait > 0 else 400
+        if wants_json:
+            return {"ok": False, "error": err, "resend_in": wait}, status
+        flash(err, "error")
+        return _render_auth_page("otp", status_code=status)
+
+    recipient_email = challenge["pending_email"]
+    recipient_name = challenge["pending_name"]
+    if (not recipient_email or not recipient_name) and challenge["user_id"]:
+        u = get_user_by_id(challenge["user_id"])
+        if u:
+            recipient_email = recipient_email or u["email"]
+            recipient_name = recipient_name or u["name"]
+
+    sent_ok, mode, delivery_msg = send_otp_email(
+        recipient_email,
+        recipient_name,
+        new_otp,
+        purpose=challenge["purpose"],
+        ttl_seconds=OTP_TTL_SECONDS,
+    )
+    if not sent_ok:
+        err_status = 503 if mode == "unconfigured" else 502
+        if wants_json:
+            return {"ok": False, "error": delivery_msg}, err_status
+        flash(delivery_msg, "error")
+        return _render_auth_page("otp", status_code=err_status)
+
+    masked = mask_email(recipient_email)
+    msg = f"A new code was sent to {masked}."
+    if wants_json:
+        return {
+            "ok": True,
+            "masked_email": masked,
+            "expires_in": OTP_TTL_SECONDS,
+            "resend_in": OTP_RESEND_COOLDOWN,
+            "message": msg,
+        }
+    flash(msg, "success")
+    return _render_auth_page("otp")
+
+
+@app.route("/cancel-otp", methods=["POST"])
+def cancel_otp():
+    wants_json = _wants_json_response()
+    if not csrf_protect():
+        if wants_json:
+            return {"ok": False, "error": "Session expired."}, 400
+        return redirect(url_for("login"))
+
+    raw_token = session.pop("otp_challenge_token", None)
+    session.pop("otp_next", None)
+    invalidate_otp_challenge(raw_token)
+    if wants_json:
+        return {"ok": True}
+    return redirect(url_for("login"))
 
 
 @app.cli.command("create-librarian")

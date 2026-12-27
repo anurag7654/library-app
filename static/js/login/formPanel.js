@@ -13,6 +13,7 @@
 // page block's live world matrix.
 import * as THREE from 'three';
 import { CSS3DRenderer, CSS3DObject } from 'three/addons/CSS3DRenderer.js';
+import { bindAuthWidget } from './authUI.js';
 
 export function createFormPanel({ hero, pages, scene, camera, container }) {
   const renderer = new CSS3DRenderer();
@@ -24,45 +25,30 @@ export function createFormPanel({ hero, pages, scene, camera, container }) {
   renderer.domElement.classList.add('form-panel');
   container.appendChild(renderer.domElement);
 
-  // The real, server-rendered <form> lives in templates/login.html (the
-  // fallback card). We MOVE that node into the right page — but ONLY lazily,
-  // at the moment the panels first become visible (SETTLE). Until then the
-  // form stays in the parchment card, so any failure before the book opens
-  // leaves the card fully usable. We record the original parent and drop a
-  // placeholder comment so restoreForm() can always put the form back.
-  const cardForm = document.querySelector('form.login-form');
-  const originalParent = cardForm ? cardForm.parentNode : null;
-  const placeholder = cardForm && originalParent
-    ? document.createComment('login-form-temporarily-moved')
+  // Move the entire .auth-widget (Sign In + Register + Email OTP) lazily into
+  // the 3D right page so both 3D mode and fallback share one real DOM widget.
+  const cardWidget = document.querySelector('.auth-widget');
+  const originalParent = cardWidget ? cardWidget.parentNode : null;
+  const placeholder = cardWidget && originalParent
+    ? document.createComment('auth-widget-temporarily-moved')
     : null;
-  if (placeholder) originalParent.insertBefore(placeholder, cardForm);
+  if (placeholder) originalParent.insertBefore(placeholder, cardWidget);
   let formMounted = false;
 
   const rightEl = document.createElement('div');
   rightEl.className = 'right-page';
-  // Dedicated live-region inside this 3D right page. The fallback card's
-  // .flash-region is NOT part of the moved form, so messages need their own
-  // home here — otherwise we'd have to blast the whole page's textContent to
-  // show a single error (which would destroy the form).
-  const flashRegion = document.createElement('div');
-  flashRegion.className = 'flash-region';
-  rightEl.appendChild(flashRegion);
   const leftEl = document.createElement('div');
   leftEl.className = 'left-page';
   leftEl.innerHTML = `
     <div class="lp-emblem">✦</div>
-    <div class="lp-title">Library Management System</div>
-    <p class="lp-quote">A library is a quiet hall where every book is a door.</p>
-    <div class="lp-mark">MCMXXIV</div>
+    <div class="lp-title">FOLIO Library</div>
+    <p class="lp-quote">A library is a quiet hall where every book is a door. Sign in, register with verified Email OTP, and explore in 3D.</p>
+    <div class="lp-mark">SECURE ACCESS · EST. 2026</div>
   `;
 
   // Page world size, read live each frame (group scale changes under GSAP).
   const PAGE_WORLD = hero.coverWidth;   // ~1.06 world units (page width)
   const PANEL_CSS_W = 560;             // matches .right-page CSS width
-  // The paper is 1.06 wide x 1.16 tall (see pages.js). A width-scaled CSS
-  // panel must therefore be taller than it is wide to keep the same aspect in
-  // world units; otherwise the 3D cream page block sticks out above/below the
-  // DOM sheet. Height = 560 * (1.16/1.06) ~= 613px.
   const PANEL_CSS_H = Math.round(PANEL_CSS_W * (1.16 / 1.06));
   rightEl.style.width = PANEL_CSS_W + 'px';
   rightEl.style.height = PANEL_CSS_H + 'px';
@@ -76,23 +62,23 @@ export function createFormPanel({ hero, pages, scene, camera, container }) {
   scene.add(right);
   scene.add(left);
 
-  // Pointer isolation: the two panels are the ONLY interactive DOM we overlay on
-  // the WebGL stage. Stop propagation at the panel roots so pointer/click events
-  // on the form never bubble to window listeners (the intro raycast trigger) —
-  // the exact cause of "clicking Sign in replays the intro".
   ['pointerdown', 'pointerup', 'click', 'mousedown'].forEach((evt) => {
     rightEl.addEventListener(evt, (e) => e.stopPropagation());
     leftEl.addEventListener(evt, (e) => e.stopPropagation());
   });
 
-  // Mount the form into the right page. Called lazily from setVisible(true);
-  // idempotent. The toggle is bound here because the form's nodes only exist
-  // inside the panel once it has been moved.
+  const hooks = { onLoginSuccess: null };
+
   function mountForm() {
-    if (!cardForm || formMounted) return;
-    if (cardForm.parentNode !== rightEl) rightEl.appendChild(cardForm);
+    if (!cardWidget || formMounted) return;
+    if (cardWidget.parentNode !== rightEl) rightEl.appendChild(cardWidget);
     formMounted = true;
-    bindToggle();
+    bindAuthWidget(cardWidget, {
+      onLoginSuccess: (redirect) => {
+        if (hooks.onLoginSuccess) hooks.onLoginSuccess(redirect);
+        else window.location.href = redirect || '/';
+      },
+    });
   }
 
   const setVisible = (v) => {
@@ -102,97 +88,6 @@ export function createFormPanel({ hero, pages, scene, camera, container }) {
     left.visible = v;
   };
   setVisible(false);
-
-  // Submit the live form via fetch (JSON) when JS is available, so we stay
-  // on the cinematic page and only navigate on a server-validated success.
-  // Without JS the form behaves as a plain POST to /login (progressive
-  // enhancement). We reuse the real node, so the same csrf_token is sent.
-  let submitting = false;
-  // Called on a server-validated success so M5 can play the cinematic (seal
-  // stamp + camera push) before navigating; defaults to plain navigation if
-  // main.js hasn't wired it.
-  const hooks = { onLoginSuccess: null };
-  const showMessage = (msg) => {
-    flashRegion.setAttribute('aria-live', 'assertive');
-    flashRegion.textContent = msg;
-  };
-  if (cardForm) {
-    const submit = (e) => {
-      if (e && e.preventDefault) e.preventDefault();
-      if (submitting) return;
-      console.debug('[login] submit fired');
-      const form = cardForm;
-      // Read the CSRF token from THIS form's own hidden field — the same node
-      // we submit — never from a possibly-detached fallback card.
-      try {
-        const body = new FormData(form);
-        console.debug('[login] fetch start →', form.action);
-        submitting = true;
-        fetch(form.action, {
-          method: 'POST',
-          body,
-          headers: { 'Accept': 'application/json' },
-        })
-          .then(async (r) => {
-            let data = {};
-            try { data = await r.json(); } catch (_) { /* non-JSON body */ }
-            console.debug('[login] response status', r.status, 'body', data);
-            submitting = false;
-            if (r.ok && data && data.ok) {
-              console.debug('[login] ok → redirect', data.redirect);
-              if (hooks.onLoginSuccess) hooks.onLoginSuccess(data.redirect || '/');
-              else window.location.href = data.redirect || '/';
-              return;
-            }
-            const u = form.querySelector('[name="username"]');
-            const p = form.querySelector('[name="password"]');
-            if (r.status === 401) {
-              if (p) p.value = '';
-              if (u) u.focus();
-              showMessage('Invalid username or password');
-              flashRegion.classList.add('shake');
-              setTimeout(() => flashRegion.classList.remove('shake'), 350);
-            } else if (r.status === 429) {
-              // The server embeds the remaining lockout seconds in the message.
-              showMessage((data && data.error) || 'Too many failed attempts. Retry soon.');
-            } else {
-              showMessage((data && data.error) || 'Something went wrong. Please try again.');
-            }
-          })
-          .catch((err) => {
-            console.error('[login] fetch error', err);
-            submitting = false;
-            showMessage('Network error. Please try again.');
-          });
-      } catch (err) {
-        console.error('[login] submit threw', err);
-        submitting = false;
-        showMessage('Something went wrong. Please try again.');
-      }
-    };
-    cardForm.addEventListener('submit', submit);
-    // NOTE: no separate click handler on the wax-seal button. It is type="submit"
-    // and lives inside the form, so its native click fires the SAME 'submit'
-    // event (single path for Enter and click). Adding a requestSubmit() here was
-    // a double-submit and also re-enabled the intro leak — removed.
-  }
-
-  // Hook the show/hide toggle (bound once the form is mounted in the panel).
-  let toggleBound = false;
-  function bindToggle() {
-    if (toggleBound) return;
-    toggleBound = true;
-    const toggle = rightEl.querySelector('[data-toggle-password]');
-    if (!toggle) return;
-    const input = rightEl.querySelector(toggle.dataset.togglePassword);
-    if (!input) return;
-    toggle.addEventListener('click', () => {
-      const showing = input.type === 'password';
-      input.type = showing ? 'text' : 'password';
-      toggle.textContent = showing ? 'Hide' : 'Show';
-      toggle.setAttribute('aria-label', showing ? 'Hide password' : 'Show password');
-    });
-  }
 
   // Per-frame world-sync: copy the page block's world pose onto each CSS3D
   // panel, and scale the CSS panel so its width (in CSS px) maps to the page's
@@ -256,23 +151,27 @@ export function createFormPanel({ hero, pages, scene, camera, container }) {
   }
 
   function focus() {
-    const u = rightEl.querySelector('[name="username"]');
-    if (u) u.focus();
+    const active = cardWidget && cardWidget.dataset.activeView;
+    let target = null;
+    if (active === 'otp') target = rightEl.querySelector('.otp-digit');
+    else if (active === 'register') target = rightEl.querySelector('.register-form [name="name"]');
+    else target = rightEl.querySelector('.login-form [name="username"]');
+    if (target) target.focus();
   }
 
-  // Restore the live form to its original place in the parchment card and tear
+  // Restore the live auth widget to its original place in the parchment card and tear
   // down the CSS3D layer (renderer root + both panels). Idempotent; safe to
   // call whether or not the form was ever mounted.
   function restoreForm() {
-    if (cardForm && originalParent) {
-      if (cardForm.parentNode && cardForm.parentNode !== originalParent) {
-        cardForm.parentNode.removeChild(cardForm);
+    if (cardWidget && originalParent) {
+      if (cardWidget.parentNode && cardWidget.parentNode !== originalParent) {
+        cardWidget.parentNode.removeChild(cardWidget);
       }
       if (placeholder && placeholder.parentNode === originalParent) {
-        originalParent.insertBefore(cardForm, placeholder);
+        originalParent.insertBefore(cardWidget, placeholder);
         originalParent.removeChild(placeholder);
-      } else if (cardForm.parentNode !== originalParent) {
-        originalParent.appendChild(cardForm);
+      } else if (cardWidget.parentNode !== originalParent) {
+        originalParent.appendChild(cardWidget);
       }
     }
     formMounted = false;

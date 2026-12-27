@@ -623,6 +623,49 @@ def initialize_database():
                 message TEXT NOT NULL,
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
+
+            CREATE TABLE IF NOT EXISTS otp_challenges (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                token_hash TEXT NOT NULL UNIQUE,
+                purpose TEXT NOT NULL CHECK (purpose IN ('register', 'login')),
+                user_id INTEGER REFERENCES users(id),
+                pending_username TEXT,
+                pending_name TEXT,
+                pending_email TEXT,
+                pending_password_hash TEXT,
+                pending_role TEXT CHECK (
+                    pending_role IN ('student', 'teacher') OR pending_role IS NULL
+                ),
+                otp_hash TEXT NOT NULL,
+                expires_at INTEGER NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                max_attempts INTEGER NOT NULL DEFAULT 5,
+                resend_after INTEGER NOT NULL,
+                used INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL
+            );
+        """)
+
+        # Safely migrate existing users table for email & OTP 2FA support.
+        user_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(users)").fetchall()
+        }
+        if "email" not in user_columns:
+            connection.execute("ALTER TABLE users ADD COLUMN email TEXT")
+        if "email_verified" not in user_columns:
+            connection.execute(
+                "ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0"
+            )
+        if "otp_enabled" not in user_columns:
+            connection.execute(
+                "ALTER TABLE users ADD COLUMN otp_enabled INTEGER NOT NULL DEFAULT 0"
+            )
+
+        connection.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique
+            ON users(email)
+            WHERE email IS NOT NULL AND email != ''
         """)
 
         # No default credentials are ever seeded or hardcoded. The first

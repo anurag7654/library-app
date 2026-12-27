@@ -706,3 +706,400 @@ html.no3d #book-preloader {
         left: 60%;
     }
 }
+
+/* ==================================================================
+   Upgraded Auth Widget: Sign In / Register / Email OTP + Security UI
+   Works identically inside the 3D book right page & fallback card.
+   ================================================================== */
+
+.login-card {
+    max-width: 480px;
+    border: 1px solid rgba(201, 162, 75, 0.45);
+    border-radius: 10px;
+    padding: 30px 30px 22px;
+}
+
+.auth-widget {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+}
+
+.auth-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    padding: 4px;
+    margin: 0 0 16px;
+    border-radius: 999px;
+    background: rgba(43, 27, 16, 0.08);
+    border: 1px solid rgba(90, 70, 40, 0.18);
+}
+
+.auth-tabs[hidden] {
+    display: none;
+}
+
+.auth-tab {
+    border: none;
+    border-radius: 999px;
+    padding: 8px 14px;
+    background: transparent;
+    color: var(--walnut-700);
+    font-family: var(--font-serif);
+    font-size: 16px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.auth-tab.is-active {
+    background: var(--wax-600);
+    color: var(--parchment-100);
+    box-shadow: 0 3px 10px rgba(125, 29, 42, 0.28);
+}
+
+.auth-tab:focus-visible {
+    outline: 2px solid var(--gold-500);
+    outline-offset: 2px;
+}
+
+.security-guard-note {
+    margin: 0 0 10px;
+    padding: 8px 11px;
+    border-radius: 4px;
+    background: rgba(163, 38, 46, 0.12);
+    border-left: 3px solid var(--error-ink);
+    color: var(--error-ink);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.register-form,
+.otp-form {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.field-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+}
+
+.field label small {
+    opacity: 0.72;
+    font-style: normal;
+}
+
+/* Role picker pills (Student / Teacher only — never admin) */
+.role-picker {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+
+.role-pill {
+    position: relative;
+    cursor: pointer;
+}
+
+.role-pill input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.role-pill span {
+    display: block;
+    text-align: center;
+    padding: 7px 10px;
+    border-radius: 6px;
+    border: 1.5px solid rgba(43, 27, 16, 0.25);
+    background: rgba(255, 252, 244, 0.45);
+    color: var(--walnut-700);
+    font-family: var(--font-serif);
+    font-size: 15px;
+    font-weight: 700;
+    transition: all 0.18s ease;
+}
+
+.role-pill input:checked + span {
+    border-color: var(--wax-600);
+    background: rgba(125, 29, 42, 0.12);
+    color: var(--wax-600);
+    box-shadow: inset 0 0 0 1px rgba(125, 29, 42, 0.25);
+}
+
+.otp-check-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13.5px;
+    color: var(--walnut-700);
+    cursor: pointer;
+    user-select: none;
+}
+
+.otp-check-row input[type="checkbox"] {
+    width: 15px;
+    height: 15px;
+    accent-color: var(--wax-600);
+    cursor: pointer;
+}
+
+/* Password strength meter */
+.pw-strength {
+    margin-top: -2px;
+}
+
+.pw-strength-track {
+    height: 5px;
+    border-radius: 999px;
+    background: rgba(43, 27, 16, 0.14);
+    overflow: hidden;
+}
+
+.pw-strength-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 999px;
+    transition: width 0.22s ease, background 0.22s ease;
+}
+
+.pw-strength-fill.weak { background: #a3262e; }
+.pw-strength-fill.fair { background: #c27d28; }
+.pw-strength-fill.good { background: #6b8e4e; }
+.pw-strength-fill.strong { background: #2f6f44; }
+
+.pw-strength-meta {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 4px;
+    font-size: 11.5px;
+    color: rgba(43, 27, 16, 0.65);
+}
+
+.pw-rule.met {
+    color: #2f6f44;
+    font-weight: 700;
+}
+
+.pw-rule.met::before {
+    content: "✓ ";
+}
+
+.pw-label {
+    margin-left: auto;
+    font-weight: 700;
+    color: var(--walnut-700);
+}
+
+/* 6-digit OTP verification step */
+.otp-head-box {
+    text-align: center;
+    padding: 12px 14px;
+    border-radius: 8px;
+    background: rgba(201, 162, 75, 0.12);
+    border: 1px solid rgba(201, 162, 75, 0.45);
+}
+
+.otp-badge {
+    display: inline-block;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: var(--wax-600);
+    color: var(--parchment-100);
+    font-family: var(--font-serif);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    margin-bottom: 6px;
+}
+
+.otp-desc {
+    margin: 2px 0;
+    font-size: 15px;
+    color: var(--ink-900);
+}
+
+.otp-meta {
+    margin: 4px 0 0;
+    font-size: 12.5px;
+    color: rgba(43, 27, 16, 0.72);
+}
+
+.otp-grid {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 8px;
+    margin: 6px 0;
+}
+
+.otp-digit {
+    width: 100%;
+    height: 50px;
+    text-align: center;
+    font-family: var(--font-serif);
+    font-size: 26px;
+    font-weight: 700;
+    color: var(--wax-600);
+    background: rgba(255, 252, 244, 0.75);
+    border: 2px solid rgba(43, 27, 16, 0.25);
+    border-radius: 8px;
+    outline: none;
+    transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.otp-digit:focus {
+    border-color: var(--wax-600);
+    box-shadow: 0 0 0 3px rgba(201, 162, 75, 0.35);
+}
+
+.otp-actions {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 2px;
+}
+
+.text-link-btn {
+    border: none;
+    background: none;
+    color: var(--wax-600);
+    font-family: var(--font-ui);
+    font-size: 13.5px;
+    font-weight: 700;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+    padding: 4px 2px;
+}
+
+.text-link-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    text-decoration: none;
+}
+
+/* Security status footer */
+.security-foot {
+    margin-top: 14px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(90, 70, 40, 0.18);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font-size: 11px;
+    letter-spacing: 0.2px;
+    color: rgba(43, 27, 16, 0.7);
+    text-align: center;
+}
+
+.shield-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #3d7a4f;
+    flex-shrink: 0;
+}
+
+/* Error shake animation */
+.flash-region.shake {
+    animation: auth-shake 0.32s ease;
+}
+
+@keyframes auth-shake {
+    0%, 100% { transform: translateX(0); }
+    25% { transform: translateX(-6px); }
+    50% { transform: translateX(6px); }
+    75% { transform: translateX(-4px); }
+}
+
+/* Tight fit inside 3D right page so Register + OTP never clip */
+.right-page {
+    padding: 26px 36px;
+    overflow-y: auto;
+    justify-content: flex-start;
+}
+
+.right-page .login-head {
+    margin-bottom: 10px;
+}
+
+.right-page .login-emblem {
+    width: 42px;
+    height: 42px;
+    font-size: 21px;
+    margin-bottom: 6px;
+}
+
+.right-page .login-title {
+    font-size: 26px;
+    color: #7d1d2a;
+}
+
+.right-page .login-sub {
+    font-size: 13.5px;
+    margin-top: 2px;
+}
+
+.right-page .auth-tabs {
+    margin-bottom: 10px;
+}
+
+.right-page .field {
+    margin-bottom: 0;
+    gap: 3px;
+}
+
+.right-page .field label {
+    font-size: 13px;
+    margin-bottom: 0;
+}
+
+.right-page .field-input {
+    font-size: 16px;
+    padding: 5px 2px;
+}
+
+.right-page .login-form {
+    gap: 13px;
+}
+
+.right-page .register-form {
+    gap: 9px;
+}
+
+.right-page .seal-btn {
+    margin-top: 6px;
+    padding: 10px 22px;
+    font-size: 17px;
+    width: 100%;
+}
+
+.right-page .otp-digit {
+    height: 46px;
+    font-size: 24px;
+}
+
+.right-page .security-foot {
+    margin-top: 10px;
+    padding-top: 8px;
+    font-size: 10.5px;
+}
+
+@media (max-width: 520px) {
+    .field-row {
+        grid-template-columns: 1fr;
+        gap: 10px;
+    }
+
+    .otp-digit {
+        height: 44px;
+        font-size: 22px;
+    }
+}
