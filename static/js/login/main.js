@@ -199,7 +199,7 @@ if (!webglAvailable() || prefersReduced) {
       // Click guard: ignore any event that originates inside the panels/forms/
       // controls — those belong to the login form, not the intro trigger.
       if (e.composedPath && e.composedPath().some((n) =>
-        n.classList && n.classList.matches('.left-page, .right-page, .login-form, form, button, input, a, [data-panel]'))) return;
+        n && typeof n.matches === 'function' && n.matches('.auth-widget, .auth-tabs, .left-page, .right-page, .login-form, .register-form, .otp-form, form, button, input, label, a, [data-panel]'))) return;
       // Touch/coarse pointers have no hover, so always allow the tap to pull
       // the book on mobile; on fine pointers require hover to avoid accidents.
       const coarse = (e && e.pointerType === 'touch') ||

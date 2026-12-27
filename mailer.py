@@ -29,7 +29,9 @@ def _smtp_settings():
     except ValueError:
         port = 587
     username = os.environ.get("SMTP_USER", "").strip()
-    password = os.environ.get("SMTP_PASSWORD", "")
+    raw_password = os.environ.get("SMTP_PASSWORD", "")
+    # Remove accidental trailing newlines; for Gmail app passwords also remove spaces
+    password = "".join(raw_password.split()) if "gmail.com" in host.lower() else raw_password.strip()
     sender = (
         os.environ.get("SMTP_FROM", "").strip()
         or username
@@ -145,26 +147,45 @@ def send_otp_email(to_email, recipient_name, otp_code, purpose="register", ttl_s
         cfg["sender"],
     )
 
+    stage = "connect"
     try:
         context = ssl.create_default_context()
         if cfg["port"] == 465:
             with smtplib.SMTP_SSL(cfg["host"], cfg["port"], context=context, timeout=15) as server:
+                stage = "ehlo"
+                server.ehlo()
                 if cfg["username"] and cfg["password"]:
+                    stage = "login"
                     server.login(cfg["username"], cfg["password"])
+                stage = "send"
                 server.send_message(msg)
         else:
             with smtplib.SMTP(cfg["host"], cfg["port"], timeout=15) as server:
+                stage = "ehlo"
                 server.ehlo()
                 if cfg["use_tls"]:
+                    stage = "starttls"
                     server.starttls(context=context)
                     server.ehlo()
                 if cfg["username"] and cfg["password"]:
+                    stage = "login"
                     server.login(cfg["username"], cfg["password"])
+                stage = "send"
                 server.send_message(msg)
 
         return True, "smtp", "Verification code sent to your email."
     except Exception as exc:
-        logger.error("Failed to send OTP email via SMTP: %s", type(exc).__name__)
+        code = getattr(exc, "smtp_code", None)
+        detail = str(exc).replace(cfg["password"], "[REDACTED]") if cfg["password"] else str(exc)
+        logger.error(
+            "Failed to send OTP email via SMTP: host=%s port=%s stage=%s type=%s code=%s detail=%s",
+            cfg["host"],
+            cfg["port"],
+            stage,
+            type(exc).__name__,
+            code,
+            detail[:180],
+        )
         return (
             False,
             "error",
