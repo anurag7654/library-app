@@ -14,6 +14,8 @@ const SPRINT_SPEED = 8.4;
 const PLAYER_RADIUS = 0.42;
 const BOOK_INTERACT_DIST = 3.6;
 const DESK_INTERACT_DIST = 3.9;
+const HOLD_KEY_DURATION = 0.3;
+const HOLD_CLICK_DURATION = 0.4;
 
 const rootEl = document.getElementById('library-3d-root');
 const canvasHost = document.getElementById('scene-canvas');
@@ -165,7 +167,7 @@ function updateObjectiveChip() {
   } else if (guidedShelfCode) {
     setObjective('Follow the arrows to the highlighted shelf');
   } else if (targetedBook) {
-    setObjective('Press E (or click) to pick up this book');
+    setObjective('Hold E (or click & hold) to pick up this book');
   } else {
     setObjective('Walk to any shelf & press E (or click) to pick up a book');
   }
@@ -253,6 +255,7 @@ scene.add(player.root);
 
 let carriedBooks = []; // Array of bookRecord
 let flyingAnims = [];  // Active lerp transitions
+let holdState = null;  // { rec, duration, elapsed, source, fired }
 let targetedBook = null;
 let nearDesk = false;
 let guidedShelfCode = null;
@@ -777,8 +780,12 @@ function updateTargeting() {
     highlightBox.position.copy(wp);
     highlightBox.quaternion.copy(wq);
     highlightBox.visible = true;
-    // Gentle hover pulse (UX-08)
-    const pulse = 1 + 0.06 * Math.sin(simTime * 6);
+    // Gentle hover pulse (UX-08) + subtle tighten/glow during hold (UX-09)
+    const holdBoost =
+      holdState && holdState.rec === targetedBook
+        ? 0.08 * Math.min(1, holdState.elapsed / holdState.duration)
+        : 0;
+    const pulse = 1 + 0.06 * Math.sin(simTime * 6) + holdBoost;
     highlightBox.scale.setScalar(pulse);
   } else {
     highlightBox.visible = false;
@@ -786,10 +793,12 @@ function updateTargeting() {
 
   if (modalOpen()) {
     hudPrompt.hidden = true;
+    if (holdState) cancelHold();
     return;
   }
 
   if (nearDesk) {
+    if (holdState) cancelHold();
     hudPrompt.hidden = false;
     hudPromptKey.textContent = 'E';
     hudPromptText.textContent =
@@ -804,12 +813,16 @@ function updateTargeting() {
   } else if (targetedBook) {
     const heldCount = carriedBooks.filter((c) => c.book.id === targetedBook.book.id).length;
     const availNow = Math.max(0, (Number(targetedBook.book.available_copies) || 0) - heldCount);
+    const holdingThis = holdState && holdState.rec === targetedBook;
     hudPrompt.hidden = false;
     hudPromptKey.textContent = 'E';
-    hudPromptText.textContent = `Pick up "${targetedBook.book.title}"`;
+    hudPromptText.textContent = holdingThis
+      ? `Picking up "${targetedBook.book.title}"…`
+      : `Hold to pick "${targetedBook.book.title}"`;
     hudPromptSub.textContent = `by ${targetedBook.book.author} · Copy #${targetedBook.copyIndex} (${availNow}/${targetedBook.totalCopies} left on shelf)`;
-    hudPromptBtn.textContent = 'Pick up';
+    hudPromptBtn.textContent = holdingThis ? 'Holding…' : 'Hold to pick';
   } else {
+    if (holdState) cancelHold();
     hudPrompt.hidden = true;
   }
 
@@ -819,12 +832,54 @@ function updateTargeting() {
   updateObjectiveChip();
 }
 
+function hasActiveBookFlight() {
+  return flyingAnims.some((a) => a.mode === 'pickup' || a.mode === 'return');
+}
+
+function setHoldProgressVisual(progress) {
+  if (!hudPrompt) return;
+  const clamped = THREE.MathUtils.clamp(progress, 0, 1);
+  hudPrompt.style.setProperty('--hold-progress', clamped.toFixed(3));
+  hudPrompt.setAttribute('data-holding', holdState ? 'true' : 'false');
+  hudPrompt.setAttribute('data-hold-pct', String(Math.round(clamped * 100)));
+  hudPrompt.classList.toggle('is-holding', Boolean(holdState));
+}
+
+function cancelHold() {
+  if (!holdState && (!hudPrompt || hudPrompt.getAttribute('data-holding') !== 'true')) return;
+  holdState = null;
+  setHoldProgressVisual(0);
+}
+
+function beginHold(rec, duration, source) {
+  if (!rec || rec.state !== 'shelf') return;
+  if (nearDesk || modalOpen() || hasActiveBookFlight()) return;
+  if (holdState && holdState.rec === rec && holdState.source === source) return;
+  holdState = { rec, duration, elapsed: 0, source, fired: false };
+  setHoldProgressVisual(0);
+}
+
+function updateHold(dt) {
+  if (!holdState) return;
+  if (modalOpen() || nearDesk || hasActiveBookFlight() || holdState.rec.state !== 'shelf') {
+    cancelHold();
+    return;
+  }
+  holdState.elapsed += dt;
+  const progress = Math.min(1, holdState.elapsed / holdState.duration);
+  setHoldProgressVisual(progress);
+  if (progress >= 1 && !holdState.fired) {
+    holdState.fired = true;
+    const rec = holdState.rec;
+    cancelHold();
+    pickUpBook(rec);
+  }
+}
+
 function triggerPrimaryAction() {
   if (modalOpen()) return;
   if (nearDesk) {
     openBorrowModal();
-  } else if (targetedBook) {
-    pickUpBook(targetedBook);
   }
 }
 
@@ -953,7 +1008,12 @@ window.addEventListener('keydown', (e) => {
   }
 
   if (k === 'e' || k === ' ') {
-    triggerPrimaryAction();
+    if (e.repeat || modalOpen()) return;
+    if (nearDesk) {
+      openBorrowModal();
+    } else if (targetedBook) {
+      beginHold(targetedBook, HOLD_KEY_DURATION, 'key');
+    }
     return;
   }
   if (k === 'f' && carriedBooks.length > 0 && !modalOpen()) {
@@ -977,32 +1037,34 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('keyup', (e) => {
-  keys.delete(e.key.toLowerCase());
+  const k = e.key.toLowerCase();
+  if ((k === 'e' || k === ' ') && holdState && holdState.source === 'key') {
+    cancelHold();
+  }
+  keys.delete(k);
 });
 
-// Orbit camera with mouse drag; click a book or librarian desk directly!
+window.addEventListener('blur', () => {
+  keys.clear();
+  cancelHold();
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    keys.clear();
+    cancelHold();
+  }
+});
+
+// Orbit camera with mouse drag; hold on a reachable book to pick it up!
 renderer.domElement.addEventListener('pointerdown', (e) => {
   isDragging = true;
   dragMoved = false;
   lastPointer = { x: e.clientX, y: e.clientY };
-});
 
-window.addEventListener('pointermove', (e) => {
-  pointerNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
-  pointerNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
-
-  if (!isDragging) return;
-  const dx = e.clientX - lastPointer.x;
-  const dy = e.clientY - lastPointer.y;
-  if (Math.hypot(dx, dy) > 4) dragMoved = true;
-
-  cameraYaw -= dx * 0.0055;
-  cameraPitch = THREE.MathUtils.clamp(cameraPitch + dy * 0.0045, 0.14, 1.05);
-  lastPointer = { x: e.clientX, y: e.clientY };
-});
-
-window.addEventListener('pointerup', (e) => {
-  if (isDragging && !dragMoved && !modalOpen() && env && e.target === renderer.domElement) {
+  if (!modalOpen() && env && !nearDesk && !hasActiveBookFlight()) {
+    pointerNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
+    pointerNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
     raycaster.setFromCamera(pointerNDC, camera);
     const meshes = env.pickableBooks.filter((r) => r.state === 'shelf').map((r) => r.mesh);
     const hits = raycaster.intersectObjects(meshes, false);
@@ -1013,8 +1075,45 @@ window.addEventListener('pointerup', (e) => {
         rec.mesh.getWorldPosition(wp);
         const dist = Math.hypot(wp.x - player.root.position.x, wp.z - player.root.position.z);
         if (dist <= BOOK_INTERACT_DIST + 1.8) {
-          pickUpBook(rec);
-        } else {
+          beginHold(rec, HOLD_CLICK_DURATION, 'pointer');
+        }
+      }
+    }
+  }
+});
+
+window.addEventListener('pointermove', (e) => {
+  pointerNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
+  pointerNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
+
+  if (!isDragging) return;
+  const dx = e.clientX - lastPointer.x;
+  const dy = e.clientY - lastPointer.y;
+  if (Math.hypot(dx, dy) > 4) {
+    dragMoved = true;
+    if (holdState && holdState.source === 'pointer') cancelHold();
+  }
+
+  cameraYaw -= dx * 0.0055;
+  cameraPitch = THREE.MathUtils.clamp(cameraPitch + dy * 0.0045, 0.14, 1.05);
+  lastPointer = { x: e.clientX, y: e.clientY };
+});
+
+window.addEventListener('pointerup', (e) => {
+  const wasHoldingPointer = Boolean(holdState && holdState.source === 'pointer');
+  if (wasHoldingPointer) cancelHold();
+
+  if (isDragging && !dragMoved && !modalOpen() && env && e.target === renderer.domElement) {
+    raycaster.setFromCamera(pointerNDC, camera);
+    const meshes = env.pickableBooks.filter((r) => r.state === 'shelf').map((r) => r.mesh);
+    const hits = raycaster.intersectObjects(meshes, false);
+    if (hits.length > 0) {
+      const rec = hits[0].object.userData.bookRecord;
+      if (rec) {
+        const wp = new THREE.Vector3();
+        rec.mesh.getWorldPosition(wp);
+        const dist = Math.hypot(wp.x - player.root.position.x, wp.z - player.root.position.z);
+        if (dist > BOOK_INTERACT_DIST + 1.8) {
           guidedShelfCode = rec.shelfCode;
           updateShelfBeacons();
           showToast(`Walk closer to ${rec.shelfLabel} to pick up "${rec.book.title}".`, 'info');
@@ -1036,6 +1135,16 @@ renderer.domElement.addEventListener('wheel', (e) => {
 
 // UI button wiring
 hudPromptBtn?.addEventListener('click', triggerPrimaryAction);
+hudPromptBtn?.addEventListener('pointerdown', (e) => {
+  if (modalOpen() || nearDesk || !targetedBook) return;
+  e.preventDefault();
+  beginHold(targetedBook, HOLD_KEY_DURATION, 'button');
+});
+['pointerup', 'pointerleave', 'pointercancel'].forEach((evt) => {
+  hudPromptBtn?.addEventListener(evt, () => {
+    if (holdState && holdState.source === 'button') cancelHold();
+  });
+});
 deskOpenBtn?.addEventListener('click', openBorrowModal);
 borrowCloseBtn?.addEventListener('click', closeBorrowModal);
 borrowSubmitBtn?.addEventListener('click', submitBorrow);
@@ -1244,6 +1353,7 @@ function animate() {
   }
 
   updateTargeting();
+  updateHold(dt);
   drawMinimap();
   updateCompass();
 
