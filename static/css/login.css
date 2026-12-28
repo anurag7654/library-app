@@ -492,16 +492,18 @@ html.no3d #book-preloader {
 
 .right-page {
     width: 560px;
-    height: 460px;
-    padding: 48px 56px;
+    height: 613px;
+    padding: 34px 44px 28px;
     background:
         repeating-linear-gradient(0deg,
             rgba(28, 26, 38, 0.02) 0 2px,
             transparent 2px 28px),
         linear-gradient(165deg, #f4e9d0, #e6d3a8);
-    border-radius: 2px 18px 18px 2px;
+    border-radius: 3px 16px 16px 3px;
+    border-left: 1px solid rgba(90, 62, 32, 0.24);
     box-shadow:
-        inset 0 0 60px rgba(124, 94, 50, 0.25),
+        inset 18px 0 36px rgba(90, 62, 32, 0.14),
+        inset 0 0 48px rgba(124, 94, 50, 0.18),
         0 18px 40px rgba(0, 0, 0, 0.35);
     font-family: 'EB Garamond', Georgia, serif;
     color: #1c1a26;
@@ -579,16 +581,18 @@ html.no3d #book-preloader {
 /* Left welcome page of the open spread (mirror of the right form page). */
 .left-page {
     width: 560px;
-    height: 460px;
-    padding: 48px 56px;
+    height: 613px;
+    padding: 44px 52px;
     background:
         repeating-linear-gradient(0deg,
             rgba(28, 26, 38, 0.02) 0 2px,
             transparent 2px 28px),
-        linear-gradient(165deg, #f4e9d0, #e6d3a8);
-    border-radius: 18px 2px 2px 18px;
+        linear-gradient(195deg, #f4e9d0, #e6d3a8);
+    border-radius: 16px 3px 3px 16px;
+    border-right: 1px solid rgba(90, 62, 32, 0.24);
     box-shadow:
-        inset 0 0 60px rgba(124, 94, 50, 0.25),
+        inset -18px 0 36px rgba(90, 62, 32, 0.14),
+        inset 0 0 48px rgba(124, 94, 50, 0.18),
         0 18px 40px rgba(0, 0, 0, 0.35);
     font-family: 'EB Garamond', Georgia, serif;
     color: #1c1a26;
@@ -1042,9 +1046,10 @@ html.no3d #book-preloader {
 
 /* Tight fit inside 3D right page so Register + OTP never clip */
 .right-page {
-    padding: 26px 36px;
+    padding: 28px 40px 24px;
     overflow-y: auto;
-    justify-content: flex-start;
+    justify-content: center;
+    scrollbar-width: thin;
 }
 
 .right-page .login-head {
