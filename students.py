@@ -1,13 +1,30 @@
 
-from database import get_connection
+from cache import cache_get, cache_invalidate_prefix, cache_set
+from database import db_cache_namespace, get_connection
+
+
+def _students_prefix():
+    return f"folio:{db_cache_namespace()}:students:"
+
+
+def invalidate_students_cache():
+    cache_invalidate_prefix(_students_prefix())
+    cache_invalidate_prefix(f"folio:{db_cache_namespace()}:stats:")
 
 
 def get_all_students(search=""):
+    search = search.strip()
+    if not search:
+        cache_key = f"{_students_prefix()}all"
+        cached = cache_get(cache_key)
+        if cached is not None:
+            return cached
+
     connection = get_connection()
 
     try:
         if search:
-            search_term = f"%{search.strip()}%"
+            search_term = f"%{search}%"
 
             return connection.execute(
                 """
@@ -21,9 +38,14 @@ def get_all_students(search=""):
                 (search_term, search_term, search_term)
             ).fetchall()
 
-        return connection.execute(
-            "SELECT * FROM students ORDER BY id DESC"
-        ).fetchall()
+        rows = [
+            dict(row)
+            for row in connection.execute(
+                "SELECT * FROM students ORDER BY id DESC"
+            ).fetchall()
+        ]
+        cache_set(f"{_students_prefix()}all", rows, ttl=60)
+        return rows
 
     finally:
         connection.close()
@@ -42,6 +64,7 @@ def add_student(student_code, name, course):
         )
 
         connection.commit()
+        invalidate_students_cache()
         return True, "Student registered successfully!"
 
     except Exception as error:
@@ -79,6 +102,7 @@ def delete_student(student_id):
             (student_id,)
         )
         connection.commit()
+        invalidate_students_cache()
 
         return True, "Student deleted successfully."
 

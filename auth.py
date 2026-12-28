@@ -2,10 +2,11 @@ import secrets
 import time
 from functools import wraps
 
-from flask import flash, redirect, request, session, url_for
+from flask import flash, g, has_request_context, redirect, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from database import get_connection
+from cache import cache_delete, cache_get, cache_invalidate_prefix, cache_set
+from database import db_cache_namespace, get_connection
 from security import (
     OTP_MAX_ATTEMPTS,
     OTP_RESEND_COOLDOWN,
@@ -60,14 +61,43 @@ def get_user_by_identifier(identifier):
     return get_user_by_username(ident)
 
 
+def _user_cache_key(user_id):
+    return f"folio:{db_cache_namespace()}:user:{user_id}"
+
+
+def invalidate_user_cache(user_id=None):
+    if has_request_context():
+        g.pop("_current_user", None)
+    if user_id is not None:
+        cache_delete(_user_cache_key(user_id))
+
+
 def get_user_by_id(user_id):
+    if not user_id:
+        return None
+    cache_key = _user_cache_key(user_id)
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
+
     connection = get_connection()
 
     try:
-        return connection.execute(
-            "SELECT * FROM users WHERE id = ?",
+        row = connection.execute(
+            """
+            SELECT id, username, role, name, student_id,
+                   email, email_verified, otp_enabled, created_at
+            FROM users
+            WHERE id = ?
+            """,
             (user_id,),
         ).fetchone()
+        if row is None:
+            return None
+        user_dict = dict(row)
+        # Never cache password_hash in Redis or memory
+        cache_set(cache_key, user_dict, ttl=60)
+        return user_dict
 
     finally:
         connection.close()
@@ -86,11 +116,22 @@ def create_user(
     connection = get_connection()
 
     try:
-        if get_user_by_username(username):
-            return False, "Username already exists. Choose another."
-
         normalized_email = email.strip().lower() if email else None
-        if normalized_email and get_user_by_email(normalized_email):
+        # Single connection check for duplicate username or email (was 3 round-trips!)
+        if normalized_email:
+            dup = connection.execute(
+                "SELECT username, email FROM users WHERE username = ? OR LOWER(email) = LOWER(?)",
+                (username, normalized_email),
+            ).fetchone()
+        else:
+            dup = connection.execute(
+                "SELECT username, email FROM users WHERE username = ?",
+                (username,),
+            ).fetchone()
+
+        if dup is not None:
+            if dup["username"] == username:
+                return False, "Username already exists. Choose another."
             return False, "An account with this email already exists."
 
         password_hash = generate_password_hash(password, method="pbkdf2:sha256")
@@ -115,6 +156,8 @@ def create_user(
             ),
         )
         connection.commit()
+        if role == ROLE_STUDENT:
+            cache_invalidate_prefix(f"folio:{db_cache_namespace()}:students:")
         return True, "Account created successfully."
 
     except Exception as error:
@@ -186,10 +229,18 @@ def create_verified_user_from_challenge(challenge):
             (challenge["id"],),
         )
         user = connection.execute(
-            "SELECT * FROM users WHERE id = ?", (user_id,)
+            """
+            SELECT id, username, role, name, student_id,
+                   email, email_verified, otp_enabled, created_at
+            FROM users WHERE id = ?
+            """,
+            (user_id,),
         ).fetchone()
         connection.commit()
-        return user, "Account verified and created."
+        if role == ROLE_STUDENT:
+            cache_invalidate_prefix(f"folio:{db_cache_namespace()}:students:")
+            cache_invalidate_prefix(f"folio:{db_cache_namespace()}:stats:")
+        return dict(user) if user else None, "Account verified and created."
 
     except Exception:
         connection.rollback()
@@ -287,7 +338,14 @@ def get_otp_challenge(raw_token):
     connection = get_connection()
     try:
         return connection.execute(
-            "SELECT * FROM otp_challenges WHERE token_hash = ? AND used = 0",
+            """
+            SELECT otp_challenges.*,
+                   users.email AS user_email,
+                   users.name AS user_name
+            FROM otp_challenges
+            LEFT JOIN users ON users.id = otp_challenges.user_id
+            WHERE otp_challenges.token_hash = ? AND otp_challenges.used = 0
+            """,
             (token_digest,),
         ).fetchone()
     finally:
@@ -460,7 +518,16 @@ def current_user():
     if not user_id:
         return None
 
-    return get_user_by_id(user_id)
+    # Memoize per HTTP request via flask.g to eliminate duplicate DB/Redis hops
+    if has_request_context():
+        cached_req_user = g.get("_current_user")
+        if cached_req_user is not None and cached_req_user.get("id") == user_id:
+            return cached_req_user
+
+    user = get_user_by_id(user_id)
+    if has_request_context() and user is not None:
+        g._current_user = user
+    return user
 
 
 # ---------------------------------------------------------------------------

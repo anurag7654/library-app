@@ -1,17 +1,13 @@
 """Real global book data for the FOLIO AI panels.
 
-This module replaces the *local, dummy* trending / new-release lists with real
-world data. Source priority:
+Source priority:
+  1. Gemini (if GEMINI_API_KEY is set)
+  2. Groq   (if GROQ_API_KEY is set)
+  3. Open Library public API (free, no key required)
 
-  1. Gemini (if ``GEMINI_API_KEY`` is set, e.g. in a ``.env`` file)
-  2. Groq   (if ``GROQ_API_KEY`` is set)
-  3. Open Library public API (free, no key required) — the default fallback
-
-Results are cached to ``instance/ai_cache.json`` with a TTL so we don't hammer
-the external services on every dashboard load.
-
-Every public function returns a list of dicts shaped like ``{"title": ...,
-"author": ..., "isbn": ...}`` or ``None`` when the data could not be fetched.
+Cached in Redis (Upstash REST / redis-py / memory fallback via `cache.py`) so
+all Vercel serverless instances share the same hot cache instead of hammering
+external APIs on cold /tmp filesystems. HTTP timeout reduced from 12s -> 4s.
 """
 
 import json
@@ -22,6 +18,8 @@ import urllib.request
 from datetime import date
 from pathlib import Path
 
+from cache import cache_get, cache_set
+
 BASE_DIR = Path(__file__).resolve().parent
 CACHE_PATH = (
     Path("/tmp/ai_cache.json")
@@ -29,7 +27,7 @@ CACHE_PATH = (
     else BASE_DIR / "instance" / "ai_cache.json"
 )
 
-HTTP_TIMEOUT = 12
+HTTP_TIMEOUT = 4
 TRENDING_TTL = 6 * 3600        # 6 hours
 NEW_RELEASES_TTL = 12 * 3600   # 12 hours
 
@@ -41,9 +39,6 @@ _GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 _GROQ_MODEL = "llama-3.3-70b-versatile"
 
 
-# --------------------------------------------------------------------------
-# Small .env loader (no third-party dependency)
-# --------------------------------------------------------------------------
 def _load_env():
     env_path = BASE_DIR / ".env"
     if not env_path.exists():
@@ -59,9 +54,6 @@ def _load_env():
             os.environ[key] = value
 
 
-# --------------------------------------------------------------------------
-# Small HTTP helpers
-# --------------------------------------------------------------------------
 def _http_get_json(url):
     request = urllib.request.Request(
         url,
@@ -88,24 +80,20 @@ def _safe(fn):
         return None
 
 
-# --------------------------------------------------------------------------
-# LLM providers (Gemini / Groq) — used only when a key is configured
-# --------------------------------------------------------------------------
 def _books_prompt(kind, limit):
     year = date.today().year
     if kind == "trending":
         return (
-            f"List {limit} books that are genuinely trending worldwide right now "
-            "(currently popular reads, bestsellers, books people are talking about). "
+            f"List {limit} books that are genuinely trending worldwide right now. "
             'Return ONLY a JSON object under a "books" key: an array of objects, '
             'each with exactly "title" and "author" (and optionally "isbn"). '
-            "Use real, current books. No explanations, no markdown."
+            "No explanations, no markdown."
         )
     return (
         f"List {limit} notable brand-new book releases published this year ({year}). "
         'Return ONLY a JSON object under a "books" key: an array of objects, '
         'each with exactly "title" and "author" (and optionally "isbn"). '
-        "Real recent releases only. No explanations, no markdown."
+        "No explanations, no markdown."
     )
 
 
@@ -180,16 +168,13 @@ def _groq_books(kind, limit):
     return _parse_books_json(text, limit)
 
 
-# --------------------------------------------------------------------------
-# Open Library free API fallbacks (no key required, verified live)
-# --------------------------------------------------------------------------
 def _openlibrary_trending(limit):
     data = _http_get_json("https://openlibrary.org/trending/daily.json")
     works = data.get("works") or []
     out = []
     for work in works[:limit]:
         title = work.get("title")
-        author = (work.get("author_name") or [""])
+        author = work.get("author_name") or [""]
         author = author[0] if author else ""
         if title:
             out.append({
@@ -225,78 +210,120 @@ def _openlibrary_new_releases(limit):
             "_editions": int(doc.get("edition_count") or 0),
         })
 
-    # Most notable first: more editions => more widely printed/released.
     candidates.sort(key=lambda b: b["_editions"], reverse=True)
     for book in candidates:
         book.pop("_editions", None)
     return candidates[:limit] or None
 
 
-# --------------------------------------------------------------------------
-# Caching
-# --------------------------------------------------------------------------
-def _cache_read():
+def _disk_cache_read(key, ttl):
+    """Fallback seed from local instance/ai_cache.json if Redis is cold/empty."""
     if not CACHE_PATH.exists():
-        return {}
+        return None
     try:
-        return json.loads(CACHE_PATH.read_text(encoding="utf-8"))
+        cache = json.loads(CACHE_PATH.read_text(encoding="utf-8"))
+        entry = cache.get(key)
+        if entry and time.time() - entry.get("ts", 0) < ttl:
+            books = entry.get("books")
+            if books:
+                return books
     except Exception:
-        return {}
+        pass
+    return None
 
 
-def _cache_write(cache):
+def _disk_cache_write(key, books):
     try:
+        cache = {}
+        if CACHE_PATH.exists():
+            cache = json.loads(CACHE_PATH.read_text(encoding="utf-8"))
+        cache[key] = {"ts": time.time(), "books": books}
         CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
         CACHE_PATH.write_text(json.dumps(cache), encoding="utf-8")
     except Exception:
         pass
 
 
+def _redis_key(name):
+    return f"folio:ai:{name}"
+
+
+def peek_trending(limit=2):
+    """Return cached trending books immediately without making external HTTP calls."""
+    cached = cache_get(_redis_key("trending"))
+    if cached:
+        return cached[:limit]
+    disk = _disk_cache_read("trending", TRENDING_TTL)
+    if disk:
+        cache_set(_redis_key("trending"), disk, ttl=TRENDING_TTL)
+        return disk[:limit]
+    return None
+
+
+def peek_new_releases(limit=2):
+    """Return cached new releases immediately without making external HTTP calls."""
+    cached = cache_get(_redis_key("new_releases"))
+    if cached:
+        return cached[:limit]
+    disk = _disk_cache_read("new_releases", NEW_RELEASES_TTL)
+    if disk:
+        cache_set(_redis_key("new_releases"), disk, ttl=NEW_RELEASES_TTL)
+        return disk[:limit]
+    return None
+
+
 def _cached(key, ttl, fetcher, limit):
-    cache = _cache_read()
-    entry = cache.get(key)
-    now = time.time()
-    if entry and now - entry.get("ts", 0) < ttl:
-        books = entry.get("books")
-        if books:
-            return books[:limit]
+    rkey = _redis_key(key)
+    cached = cache_get(rkey)
+    if cached:
+        return cached[:limit]
+
+    disk = _disk_cache_read(key, ttl)
+    if disk:
+        cache_set(rkey, disk, ttl=ttl)
+        return disk[:limit]
 
     books = _safe(lambda: fetcher(limit))
-    if not books and entry:
-        return (entry.get("books") or [])[:limit]
     if books:
-        cache[key] = {"ts": now, "books": books}
-        _cache_write(cache)
+        cache_set(rkey, books, ttl=ttl)
+        _disk_cache_write(key, books)
         return books[:limit]
     return None
 
 
-# --------------------------------------------------------------------------
-# Public API
-# --------------------------------------------------------------------------
 def fetch_trending(limit=2):
-    """Real, globally-trending books. Prefers Gemini/Groq if a key is set."""
+    """Real, globally-trending books (Redis-cached). Prefers Gemini/Groq if configured."""
     _load_env()
+    cached = peek_trending(limit)
+    if cached:
+        return cached
     if os.environ.get("GEMINI_API_KEY"):
         books = _safe(lambda: _gemini_books("trending", limit))
         if books:
+            cache_set(_redis_key("trending"), books, ttl=TRENDING_TTL)
             return books
     if os.environ.get("GROQ_API_KEY"):
         books = _safe(lambda: _groq_books("trending", limit))
         if books:
+            cache_set(_redis_key("trending"), books, ttl=TRENDING_TTL)
             return books
     return _cached("trending", TRENDING_TTL, _openlibrary_trending, limit)
 
 
 def fetch_new_releases(limit=2):
-    """Real books released this year. Prefers Gemini/Groq if a key is set."""
+    """Real books released this year (Redis-cached). Prefers Gemini/Groq if configured."""
     _load_env()
+    cached = peek_new_releases(limit)
+    if cached:
+        return cached
     if os.environ.get("GEMINI_API_KEY"):
         books = _safe(lambda: _gemini_books("new", limit))
         if books:
+            cache_set(_redis_key("new_releases"), books, ttl=NEW_RELEASES_TTL)
             return books
     if os.environ.get("GROQ_API_KEY"):
         books = _safe(lambda: _groq_books("new", limit))
         if books:
+            cache_set(_redis_key("new_releases"), books, ttl=NEW_RELEASES_TTL)
             return books
     return _cached("new_releases", NEW_RELEASES_TTL, _openlibrary_new_releases, limit)

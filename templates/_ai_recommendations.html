@@ -1,27 +1,39 @@
 {% if trending_books is defined or new_releases is defined or recommended_books is defined %}
-<section class="content-card ai-card mb-20" data-ai-root>
+<section class="content-card ai-card mb-20" data-ai-root data-ai-ready="{{ '1' if ai_ready else '0' }}" data-ai-url="{{ url_for('api_recommendations') }}" data-books-url="{{ url_for('books_page') }}">
     <div class="ai-head">
         <div class="ai-title-block">
             <div class="eyebrow">FOLIO AI</div>
             <h2>Trending &amp; recommended <span class="ai-chip">✦ AI</span></h2>
         </div>
         <div class="ai-tabs" role="tablist">
-            {% if recommended_books and recommended_books|length > 0 %}
             <button type="button" class="ai-tab is-active" data-ai-tab="rec" role="tab">For you</button>
-            {% endif %}
-            {% if trending_books and trending_books|length > 0 %}
             <button type="button" class="ai-tab" data-ai-tab="trend" role="tab">Trending</button>
-            {% endif %}
-            {% if new_releases and new_releases|length > 0 %}
             <button type="button" class="ai-tab" data-ai-tab="new" role="tab">New releases</button>
-            {% endif %}
         </div>
     </div>
 
-    {% if recommended_books and recommended_books|length > 0 %}
-    <div class="ai-pane" data-ai-pane="rec">
-        <div class="book-strip">
-            {% for b in recommended_books %}
+    {% if not ai_ready %}
+    <div class="ai-skeleton-grid" data-ai-skeleton aria-label="Loading recommendations">
+        <div class="mini-book-skel">
+            <span class="ui-skel skel-cover"></span>
+            <span class="skel-lines">
+                <span class="ui-skel skel-line-lg"></span>
+                <span class="ui-skel skel-line-sm"></span>
+            </span>
+        </div>
+        <div class="mini-book-skel">
+            <span class="ui-skel skel-cover"></span>
+            <span class="skel-lines">
+                <span class="ui-skel skel-line-lg"></span>
+                <span class="ui-skel skel-line-sm"></span>
+            </span>
+        </div>
+    </div>
+    {% endif %}
+
+    <div class="ai-pane" data-ai-pane="rec" {% if not ai_ready %}hidden{% endif %}>
+        <div class="book-strip" data-ai-strip="rec">
+            {% for b in recommended_books or [] %}
             <a class="mini-book" href="{{ url_for('books_page') }}">
                 <span class="mini-cover">{{ b['title'][:1]|upper }}</span>
                 <span class="mini-info">
@@ -33,12 +45,10 @@
             {% endfor %}
         </div>
     </div>
-    {% endif %}
 
-    {% if trending_books and trending_books|length > 0 %}
     <div class="ai-pane" data-ai-pane="trend" hidden>
-        <div class="book-strip">
-            {% for b in trending_books %}
+        <div class="book-strip" data-ai-strip="trend">
+            {% for b in trending_books or [] %}
             <a class="mini-book" href="{{ url_for('books_page') }}">
                 <span class="mini-cover">{{ b['title'][:1]|upper }}</span>
                 <span class="mini-info">
@@ -50,12 +60,10 @@
             {% endfor %}
         </div>
     </div>
-    {% endif %}
 
-    {% if new_releases and new_releases|length > 0 %}
     <div class="ai-pane" data-ai-pane="new" hidden>
-        <div class="book-strip">
-            {% for b in new_releases %}
+        <div class="book-strip" data-ai-strip="new">
+            {% for b in new_releases or [] %}
             <a class="mini-book" href="{{ url_for('books_page') }}">
                 <span class="mini-cover">{{ b['title'][:1]|upper }}</span>
                 <span class="mini-info">
@@ -67,7 +75,6 @@
             {% endfor %}
         </div>
     </div>
-    {% endif %}
 </section>
 
 <script>
@@ -76,6 +83,9 @@
         if (!card) return;
         var tabs = card.querySelectorAll('.ai-tab');
         var panes = card.querySelectorAll('.ai-pane');
+        var skel = card.querySelector('[data-ai-skeleton]');
+        var booksUrl = card.getAttribute('data-books-url') || '/books';
+
         function show(name) {
             tabs.forEach(function (t) {
                 t.classList.toggle('is-active', t.getAttribute('data-ai-tab') === name);
@@ -89,6 +99,61 @@
                 show(t.getAttribute('data-ai-tab'));
             });
         });
+
+        function renderStrip(key, items, badgeText, badgeClass) {
+            var strip = card.querySelector('[data-ai-strip="' + key + '"]');
+            if (!strip) return;
+            strip.innerHTML = '';
+            (items || []).forEach(function (b) {
+                var a = document.createElement('a');
+                a.className = 'mini-book';
+                a.href = booksUrl;
+
+                var cov = document.createElement('span');
+                cov.className = 'mini-cover';
+                cov.textContent = (b.title || '?').slice(0, 1).toUpperCase();
+
+                var info = document.createElement('span');
+                info.className = 'mini-info';
+
+                var title = document.createElement('span');
+                title.className = 'mini-title';
+                title.title = b.title || '';
+                title.textContent = b.title || 'Untitled';
+
+                var author = document.createElement('span');
+                author.className = 'mini-author';
+                author.textContent = b.author || 'Unknown author';
+
+                var badge = document.createElement('span');
+                badge.className = 'badge ' + badgeClass;
+                badge.textContent = badgeText;
+
+                info.appendChild(title);
+                info.appendChild(author);
+                info.appendChild(badge);
+                a.appendChild(cov);
+                a.appendChild(info);
+                strip.appendChild(a);
+            });
+        }
+
+        if (card.getAttribute('data-ai-ready') !== '1') {
+            var url = card.getAttribute('data-ai-url');
+            fetch(url, { credentials: 'same-origin' })
+                .then(function (r) { return r.json(); })
+                .then(function (data) {
+                    if (skel) skel.hidden = true;
+                    if (!data || !data.ok) return;
+                    renderStrip('rec', data.recommended_books, 'For you', 'badge-success');
+                    renderStrip('trend', data.trending_books, 'Trending', 'badge-wine');
+                    renderStrip('new', data.new_releases, 'New', 'badge-neutral');
+                    show('rec');
+                })
+                .catch(function () {
+                    if (skel) skel.hidden = true;
+                });
+        }
     })();
 </script>
 {% endif %}

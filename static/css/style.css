@@ -2193,3 +2193,123 @@ textarea:focus {
 .nav-link-3d:hover .nav-icon {
     color: #201f1d;
 }
+
+/* =====================================================
+   SKELETON LOADERS & NAVIGATION PROGRESS BAR
+   ===================================================== */
+
+.ui-skel {
+    display: block;
+    border-radius: 8px;
+    background: linear-gradient(90deg, #ede8de 25%, #f8f5ef 50%, #ede8de 75%);
+    background-size: 200% 100%;
+    animation: ui-skel-shimmer 1.25s ease-in-out infinite;
+}
+
+@keyframes ui-skel-shimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+}
+
+.ai-skeleton-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 12px;
+    margin-top: 12px;
+}
+
+.mini-book-skel {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+}
+
+.skel-cover {
+    width: 44px;
+    height: 58px;
+    flex-shrink: 0;
+}
+
+.skel-lines {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.skel-line-lg { width: 82%; height: 13px; }
+.skel-line-sm { width: 52%; height: 10px; }
+
+.nav-progress-bar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    height: 3px;
+    width: 0%;
+    z-index: 999;
+    background: linear-gradient(90deg, var(--wine) 0%, var(--lime) 100%);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.15s ease;
+}
+
+.nav-progress-bar.is-loading {
+    opacity: 1;
+    animation: nav-progress-run 1.4s ease-out forwards;
+}
+
+@keyframes nav-progress-run {
+    0% { width: 8%; }
+    40% { width: 55%; }
+    100% { width: 88%; }
+}
+
+.page-skeleton-overlay {
+    position: fixed;
+    top: 70px;
+    right: 0;
+    bottom: 0;
+    left: 250px;
+    z-index: 120;
+    background: rgba(245, 243, 238, 0.92);
+    backdrop-filter: blur(4px);
+    padding: 35px 38px;
+}
+
+.page-skeleton-overlay[hidden] {
+    display: none;
+}
+
+.page-skel-inner {
+    max-width: 1400px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+}
+
+.page-skel-heading { width: 320px; max-width: 70%; height: 34px; }
+
+.page-skel-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+}
+
+.page-skel-card { height: 120px; border-radius: 10px; }
+.page-skel-panel { height: 260px; border-radius: 10px; }
+
+@media (max-width: 900px) {
+    .page-skeleton-overlay {
+        left: 0;
+        padding: 20px 18px;
+    }
+
+    .page-skel-row {
+        grid-template-columns: 1fr;
+    }
+}

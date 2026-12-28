@@ -19,6 +19,7 @@
 </head>
 
 <body>
+    <div id="nav-progress-bar" class="nav-progress-bar" aria-hidden="true"></div>
     <div class="app-shell">
 
         <aside class="sidebar">
@@ -171,6 +172,42 @@
         </main>
 
     </div>
+
+    <div id="page-skeleton-overlay" class="page-skeleton-overlay" hidden aria-hidden="true">
+        <div class="page-skel-inner">
+            <div class="ui-skel page-skel-heading"></div>
+            <div class="page-skel-row">
+                <div class="ui-skel page-skel-card"></div>
+                <div class="ui-skel page-skel-card"></div>
+                <div class="ui-skel page-skel-card"></div>
+            </div>
+            <div class="ui-skel page-skel-panel"></div>
+        </div>
+    </div>
+
+    <script>
+        (function () {
+            var bar = document.getElementById('nav-progress-bar');
+            var skel = document.getElementById('page-skeleton-overlay');
+            var timer = null;
+            document.addEventListener('click', function (e) {
+                var a = e.target.closest('a[href]');
+                if (!a || a.target === '_blank' || e.metaKey || e.ctrlKey || e.shiftKey) return;
+                var href = a.getAttribute('href') || '';
+                if (!href.startsWith('/') || href.startsWith('/export/')) return;
+                if (bar) bar.classList.add('is-loading');
+                clearTimeout(timer);
+                timer = setTimeout(function () {
+                    if (skel) skel.hidden = false;
+                }, 140);
+            });
+            window.addEventListener('pageshow', function () {
+                clearTimeout(timer);
+                if (bar) bar.classList.remove('is-loading');
+                if (skel) skel.hidden = true;
+            });
+        })();
+    </script>
 </body>
 
 </html>

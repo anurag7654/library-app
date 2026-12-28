@@ -1,7 +1,16 @@
 
 from datetime import date
 
-from database import get_connection
+from cache import cache_get, cache_invalidate_prefix, cache_set
+from database import db_cache_namespace, get_connection
+
+
+def _invalidate_tx_caches():
+    ns = db_cache_namespace()
+    cache_invalidate_prefix(f"folio:{ns}:tx:")
+    cache_invalidate_prefix(f"folio:{ns}:books:")
+    cache_invalidate_prefix(f"folio:{ns}:stats:")
+    cache_invalidate_prefix(f"folio:{ns}:rec:")
 
 
 LATE_FINE_PER_DAY = 5
@@ -36,6 +45,11 @@ def _transactions_from_rows(rows):
 
 
 def get_all_transactions():
+    cache_key = f"folio:{db_cache_namespace()}:tx:all"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
+
     connection = get_connection()
 
     try:
@@ -65,7 +79,9 @@ def get_all_transactions():
             ORDER BY transactions.id DESC
         """).fetchall()
 
-        return _transactions_from_rows(rows)
+        result = _transactions_from_rows(rows)
+        cache_set(cache_key, result, ttl=30)
+        return result
 
     finally:
         connection.close()
@@ -167,6 +183,7 @@ def issue_book(book_id, student_id, due_date=None):
         """, (book_id,))
 
         connection.commit()
+        _invalidate_tx_caches()
         return True, "Book issued successfully."
 
     except Exception:
@@ -236,6 +253,7 @@ def issue_book_for_user(book_id, user, due_date=None):
         """, (book_id,))
 
         connection.commit()
+        _invalidate_tx_caches()
         return True, "Book issued successfully."
 
     except Exception:
@@ -310,6 +328,7 @@ def return_book(transaction_id):
         """, (transaction["book_id"],))
 
         connection.commit()
+        _invalidate_tx_caches()
 
         if fine_amount > 0:
             return True, (
@@ -374,6 +393,7 @@ def mark_book_lost(transaction_id):
         """, (transaction["book_id"],))
 
         connection.commit()
+        _invalidate_tx_caches()
         return True, "Book marked as lost. Fixed fine: ₹1000."
 
     except Exception:
@@ -420,6 +440,7 @@ def mark_fine_paid(transaction_id):
         """, (date.today().isoformat(), transaction_id))
 
         connection.commit()
+        _invalidate_tx_caches()
         return True, "Fine marked as paid successfully."
 
     except Exception:

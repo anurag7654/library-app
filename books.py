@@ -1,13 +1,29 @@
 
-from database import get_connection
+from cache import cache_get, cache_invalidate_prefix, cache_set
+from database import db_cache_namespace, get_connection
+
+
+def _books_prefix():
+    return f"folio:{db_cache_namespace()}:books:"
+
+
+def invalidate_books_cache():
+    cache_invalidate_prefix(_books_prefix())
+    cache_invalidate_prefix(f"folio:{db_cache_namespace()}:stats:")
+    cache_invalidate_prefix(f"folio:{db_cache_namespace()}:rec:")
 
 
 def get_all_books(search=""):
+    search = search.strip()
+    if not search:
+        cache_key = f"{_books_prefix()}all"
+        cached = cache_get(cache_key)
+        if cached is not None:
+            return cached
+
     connection = get_connection()
 
     try:
-        search = search.strip()
-
         if search:
             search_term = f"%{search}%"
 
@@ -25,9 +41,14 @@ def get_all_books(search=""):
                 (search_term, search_term, search_term)
             ).fetchall()
 
-        return connection.execute(
-            "SELECT * FROM books ORDER BY id DESC"
-        ).fetchall()
+        rows = [
+            dict(row)
+            for row in connection.execute(
+                "SELECT * FROM books ORDER BY id DESC"
+            ).fetchall()
+        ]
+        cache_set(f"{_books_prefix()}all", rows, ttl=60)
+        return rows
 
     finally:
         connection.close()
@@ -57,6 +78,7 @@ def add_book(title, author, isbn, total_copies):
         )
 
         connection.commit()
+        invalidate_books_cache()
         return True, "Book added successfully!"
 
     except Exception as error:

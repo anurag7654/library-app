@@ -17,7 +17,8 @@ from flask import (
     abort,
 )
 
-from database import initialize_database, get_connection
+from database import db_cache_namespace, initialize_database, get_connection
+from cache import cache_backend_name, cache_get, cache_set
 from books import get_all_books, add_book
 from students import get_all_students, add_student, delete_student
 from transactions import (
@@ -75,6 +76,7 @@ from interactions import (
     get_feedback_for_student,
 )
 from ai import (
+    get_dashboard_ai_snapshot,
     get_trending_books,
     get_new_release_books,
     get_recommended_books,
@@ -146,11 +148,7 @@ def _active_otp_context():
         session.pop("otp_challenge_token", None)
         return None
 
-    email = challenge["pending_email"]
-    if not email and challenge["user_id"]:
-        u = get_user_by_id(challenge["user_id"])
-        email = u["email"] if u else None
-
+    email = challenge["pending_email"] or challenge["user_email"]
     return {
         "purpose": challenge["purpose"],
         "masked_email": mask_email(email),
@@ -666,11 +664,58 @@ def logout():
     return redirect(url_for("login"))
 
 
+def _get_admin_dashboard_stats():
+    """Single SQL aggregate query (cached in Redis) replacing 3 full-table loads."""
+    cache_key = f"folio:{db_cache_namespace()}:stats:admin"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    connection = get_connection()
+    try:
+        row = connection.execute("""
+            SELECT
+                (SELECT COUNT(*) FROM books) AS total_book_titles,
+                (SELECT COALESCE(SUM(total_copies), 0) FROM books) AS total_copies,
+                (SELECT COALESCE(SUM(available_copies), 0) FROM books) AS available_copies,
+                (SELECT COUNT(*) FROM students) AS registered_students,
+                (SELECT COUNT(*) FROM transactions WHERE status = 'ISSUED') AS active_issues
+        """).fetchone()
+        stats = {
+            "total_book_titles": row["total_book_titles"],
+            "total_copies": row["total_copies"],
+            "available_copies": row["available_copies"],
+            "registered_students": row["registered_students"],
+            "active_issues": row["active_issues"],
+        }
+        cache_set(cache_key, stats, ttl=60)
+        return stats
+    finally:
+        connection.close()
+
+
+@app.route("/api/recommendations")
+@login_required
+def api_recommendations():
+    """Async Redis-cached endpoint so dashboards never block on external AI APIs."""
+    user = current_user()
+    if user is None:
+        return {"ok": False, "error": "Authentication required."}, 401
+    return {
+        "ok": True,
+        "cache_backend": cache_backend_name(),
+        "trending_books": get_trending_books(2, allow_remote=True),
+        "new_releases": get_new_release_books(2, allow_remote=True),
+        "recommended_books": get_recommended_books(user["id"], 2, allow_remote=True),
+    }
+
+
 @app.route("/")
 @login_required
 def home():
     user = current_user()
     role = user["role"]
+    ai_snap = get_dashboard_ai_snapshot(user["id"], 2)
 
     if role == "student":
         suggestions = get_suggestions_for_student(user["id"])
@@ -679,9 +724,7 @@ def home():
             "student_dashboard.html",
             suggestions=suggestions,
             feedback_list=feedback_list,
-            trending_books=get_trending_books(2),
-            new_releases=get_new_release_books(2),
-            recommended_books=get_recommended_books(user["id"], 2),
+            **ai_snap,
         )
 
     if role == "teacher":
@@ -691,51 +734,16 @@ def home():
             "teacher_dashboard.html",
             suggestions=suggestions,
             students=students,
-            trending_books=get_trending_books(2),
-            new_releases=get_new_release_books(2),
-            recommended_books=get_recommended_books(user["id"], 2),
+            **ai_snap,
         )
 
-    connection = get_connection()
-
-    try:
-        books = connection.execute(
-            "SELECT * FROM books"
-        ).fetchall()
-
-        students = connection.execute(
-            "SELECT * FROM students"
-        ).fetchall()
-
-        active_issues = connection.execute("""
-            SELECT COUNT(*) AS total
-            FROM transactions
-            WHERE status = 'ISSUED'
-        """).fetchone()["total"]
-
-        total_copies = sum(
-            book["total_copies"] for book in books
-        )
-
-        available_copies = sum(
-            book["available_copies"] for book in books
-        )
-
-        return render_template(
-            "index.html",
-            message="Library Management System",
-            total_book_titles=len(books),
-            total_copies=total_copies,
-            available_copies=available_copies,
-            registered_students=len(students),
-            active_issues=active_issues,
-            trending_books=get_trending_books(2),
-            new_releases=get_new_release_books(2),
-            recommended_books=get_recommended_books(user["id"], 2),
-        )
-
-    finally:
-        connection.close()
+    stats = _get_admin_dashboard_stats()
+    return render_template(
+        "index.html",
+        message="Library Management System",
+        **stats,
+        **ai_snap,
+    )
 
 
 @app.route("/books", methods=["GET", "POST"])
@@ -1286,6 +1294,11 @@ def my_pay_fine(transaction_id):
 # ---------------- 3D Virtual Library ----------------
 
 def _serialize_books_for_3d():
+    cache_key = f"folio:{db_cache_namespace()}:books:3d"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
+
     connection = get_connection()
     try:
         rows = connection.execute("""
@@ -1293,7 +1306,7 @@ def _serialize_books_for_3d():
             FROM books
             ORDER BY id ASC
         """).fetchall()
-        return [
+        data = [
             {
                 "id": row["id"],
                 "title": row["title"],
@@ -1304,6 +1317,8 @@ def _serialize_books_for_3d():
             }
             for row in rows
         ]
+        cache_set(cache_key, data, ttl=60)
+        return data
     finally:
         connection.close()
 

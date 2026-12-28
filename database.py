@@ -389,11 +389,22 @@ def get_connection():
 
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
-    connection = sqlite3.connect(DB_PATH)
+    connection = sqlite3.connect(DB_PATH, timeout=15)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
+    connection.execute("PRAGMA journal_mode = WAL")
+    connection.execute("PRAGMA synchronous = NORMAL")
 
     return connection
+
+
+def db_cache_namespace():
+    """Return a short namespace isolating caches per database target (safe for tests)."""
+    turso_url = os.environ.get("TURSO_DATABASE_URL", "").strip()
+    if turso_url:
+        return "turso"
+    import hashlib
+    return hashlib.sha1(str(DB_PATH).encode("utf-8")).hexdigest()[:8]
 
 
 def initialize_database():
@@ -666,6 +677,24 @@ def initialize_database():
             CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique
             ON users(email)
             WHERE email IS NOT NULL AND email != ''
+        """)
+
+        # Performance indexes for JOINs, lookups, and dashboard aggregates
+        connection.executescript("""
+            CREATE INDEX IF NOT EXISTS idx_transactions_book_id
+                ON transactions(book_id);
+            CREATE INDEX IF NOT EXISTS idx_transactions_loaner_status
+                ON transactions(loaner_id, status);
+            CREATE INDEX IF NOT EXISTS idx_transactions_student_id
+                ON transactions(student_id);
+            CREATE INDEX IF NOT EXISTS idx_transactions_status
+                ON transactions(status);
+            CREATE INDEX IF NOT EXISTS idx_suggestions_student_status
+                ON suggestions(student_id, status);
+            CREATE INDEX IF NOT EXISTS idx_suggestions_teacher_id
+                ON suggestions(teacher_id);
+            CREATE INDEX IF NOT EXISTS idx_feedback_student_id
+                ON feedback(student_id);
         """)
 
         # No default credentials are ever seeded or hardcoded. The first

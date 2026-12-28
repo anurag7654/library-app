@@ -61,18 +61,16 @@ body.sim-body {
     height: 100%;
 }
 
-/* Preloader */
+/* 3D Virtual Library Skeleton Preloader (replaces dark blank screen) */
 .sim-preloader {
     position: fixed;
     inset: 0;
     z-index: 90;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    background: radial-gradient(circle at 50% 40%, #3a2328 0%, #1b1815 70%);
+    display: grid;
+    place-items: center;
+    background: radial-gradient(circle at 50% 42%, #352427 0%, #1f1b18 72%);
     transition: opacity 0.35s ease;
+    overflow: hidden;
 }
 
 .sim-preloader.fade-out {
@@ -80,15 +78,83 @@ body.sim-body {
     pointer-events: none;
 }
 
+.sim-skel {
+    border-radius: 10px;
+    background: linear-gradient(
+        90deg,
+        rgba(244, 233, 208, 0.06) 25%,
+        rgba(216, 240, 120, 0.14) 50%,
+        rgba(244, 233, 208, 0.06) 75%
+    );
+    background-size: 200% 100%;
+    animation: sim-skel-shimmer 1.3s ease-in-out infinite;
+    border: 1px solid rgba(255, 250, 242, 0.08);
+}
+
+@keyframes sim-skel-shimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+}
+
+.sim-skel-top {
+    position: absolute;
+    top: 16px;
+    left: 16px;
+    display: flex;
+    gap: 10px;
+}
+
+.sim-skel-pill-sm { width: 92px; height: 40px; }
+.sim-skel-pill-lg { width: 170px; height: 40px; }
+.sim-skel-pill-md { width: 190px; height: 40px; }
+
+.sim-skel-minimap {
+    position: absolute;
+    top: 66px;
+    right: 16px;
+    width: 186px;
+    height: 196px;
+    border-radius: 12px;
+}
+
+.sim-skel-carry {
+    position: absolute;
+    left: 16px;
+    bottom: 16px;
+    width: 280px;
+    height: 152px;
+    border-radius: 12px;
+}
+
+.sim-skel-center {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    text-align: center;
+}
+
+.sim-skel-shelves {
+    display: flex;
+    gap: 16px;
+    margin-bottom: 10px;
+}
+
+.sim-skel-shelf {
+    width: 82px;
+    height: 118px;
+    border-radius: 8px;
+}
+
 .preloader-badge {
     display: grid;
     place-items: center;
-    width: 58px;
-    height: 58px;
-    border-radius: 14px;
+    width: 52px;
+    height: 52px;
+    border-radius: 13px;
     background: var(--sim-lime);
     color: #201f1d;
-    font-size: 30px;
+    font-size: 27px;
     font-weight: 800;
     letter-spacing: -2px;
     box-shadow: 0 10px 30px rgba(216, 240, 120, 0.25);

@@ -29,11 +29,25 @@
     <div id="library-3d-root" class="sim-root">
         <div id="scene-canvas" class="scene-canvas"></div>
 
-        <!-- Preloader -->
-        <div id="sim-preloader" class="sim-preloader">
-            <div class="preloader-badge">F.</div>
-            <h2>Entering FOLIO 3D Library…</h2>
-            <p>Arranging real books on the shelves</p>
+        <!-- 3D Library Skeleton Preloader (replaces dark blank screen) -->
+        <div id="sim-preloader" class="sim-preloader" aria-live="polite">
+            <div class="sim-skel-top">
+                <span class="sim-skel sim-skel-pill-sm"></span>
+                <span class="sim-skel sim-skel-pill-lg"></span>
+                <span class="sim-skel sim-skel-pill-md"></span>
+            </div>
+            <div class="sim-skel sim-skel-minimap"></div>
+            <div class="sim-skel-center">
+                <div class="sim-skel-shelves">
+                    <span class="sim-skel sim-skel-shelf"></span>
+                    <span class="sim-skel sim-skel-shelf"></span>
+                    <span class="sim-skel sim-skel-shelf"></span>
+                </div>
+                <div class="preloader-badge">F.</div>
+                <h2>Preparing FOLIO 3D Library…</h2>
+                <p>Loading cached shelves and real book covers</p>
+            </div>
+            <div class="sim-skel sim-skel-carry"></div>
         </div>
 
         <!-- WebGL fallback -->

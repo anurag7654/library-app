@@ -1,19 +1,40 @@
 from datetime import datetime
 
-from database import get_connection
+from cache import cache_get, cache_invalidate_prefix, cache_set
+from database import db_cache_namespace, get_connection
+
+
+def _suggestions_prefix():
+    return f"folio:{db_cache_namespace()}:suggestions:"
+
+
+def _invalidate_interactions():
+    ns = db_cache_namespace()
+    cache_invalidate_prefix(f"folio:{ns}:suggestions:")
+    cache_invalidate_prefix(f"folio:{ns}:rec:")
 
 
 def get_all_students_for_suggestion():
     """Students (user accounts) a teacher can send suggestions to."""
+    cache_key = f"folio:{db_cache_namespace()}:students:suggestion_users"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
+
     connection = get_connection()
 
     try:
-        return connection.execute("""
-            SELECT id, name, username
-            FROM users
-            WHERE role = 'student'
-            ORDER BY name
-        """).fetchall()
+        rows = [
+            dict(r)
+            for r in connection.execute("""
+                SELECT id, name, username
+                FROM users
+                WHERE role = 'student'
+                ORDER BY name
+            """).fetchall()
+        ]
+        cache_set(cache_key, rows, ttl=60)
+        return rows
 
     finally:
         connection.close()
@@ -37,6 +58,7 @@ def create_suggestion(teacher_id, student_user_id, book_title, book_author, note
         ))
 
         connection.commit()
+        _invalidate_interactions()
         return True, "Suggestion sent to the student."
 
     except Exception as error:
@@ -153,6 +175,7 @@ def respond_to_suggestion(suggestion_id, student_user_id, decision):
         ))
 
         connection.commit()
+        _invalidate_interactions()
 
         if decision == "ACCEPTED":
             return True, "Suggestion accepted. You can now find this book in the library."
