@@ -36,8 +36,14 @@ _redis_lock = threading.Lock()
 
 
 def _upstash_config():
-    url = os.environ.get("UPSTASH_REDIS_REST_URL", "").strip().rstrip("/")
-    token = os.environ.get("UPSTASH_REDIS_REST_TOKEN", "").strip()
+    url = (
+        os.environ.get("UPSTASH_REDIS_REST_URL", "").strip()
+        or os.environ.get("KV_REST_API_URL", "").strip()
+    ).rstrip("/")
+    token = (
+        os.environ.get("UPSTASH_REDIS_REST_TOKEN", "").strip()
+        or os.environ.get("KV_REST_API_TOKEN", "").strip()
+    )
     if url and token:
         return url, token
     return None, None
