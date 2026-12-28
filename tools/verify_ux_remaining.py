@@ -5,16 +5,18 @@ Spins up the Flask app against an isolated temporary SQLite database on an
 ephemeral local port, drives the real /library-3d WebGL scene in headless
 Chromium (SwiftShader), and asserts:
   - UX-01/03: first-run overlay shows once on a fresh profile, blocks input,
-    sets localStorage 'folio3d.firstRun', and stays hidden on repeat visit.
-  - UX-09: holding E < 0.3s does NOT pick up a book; holding E >= 0.3s shows
-    progress cue and picks up the book; borrow flow & existing HUD work intact.
+    traps Tab focus, accepts Space on the auto-focused begin button, persists
+    localStorage 'folio3d.firstRun', and stays hidden on repeat visit.
+  - UX-09: holding E < 0.3s shows the progress cue and cancels cleanly with
+    no pickup; holding E >= 0.3s picks up the book; walking to the Librarian
+    Desk and pressing E opens the borrow modal instantly; borrow API succeeds.
   - 0 console errors, 0 page errors, WebGL fallback not triggered.
 """
+import shutil
 import socket
 import sys
 import tempfile
 import threading
-import time
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -39,7 +41,8 @@ def _free_port():
 
 
 def start_isolated_server():
-    tmp_db = Path(tempfile.mkdtemp()) / "verify_ux_remaining.db"
+    tmp_dir = Path(tempfile.mkdtemp())
+    tmp_db = tmp_dir / "verify_ux_remaining.db"
     database.DB_PATH = tmp_db
     database.initialize_database()
 
@@ -57,7 +60,7 @@ def start_isolated_server():
     server = make_server("127.0.0.1", port, app_module.app, threaded=True)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    return server, f"http://127.0.0.1:{port}"
+    return server, tmp_dir, f"http://127.0.0.1:{port}"
 
 
 def login(page, base_url):
@@ -79,28 +82,30 @@ def login(page, base_url):
     assert status == 200, f"Login failed with status {status}"
 
 
-def walk_to_book_prompt(page):
-    """Walk forward/left from entrance until a shelf book prompt is visible."""
-    # Spawn is at z ~ 12.6, shelves A-1 at x = -5.6, z = 3.2; A-2 at x = +5.6, z = 3.2
-    for key, ms in [("w", 1600), ("a", 950), ("w", 400), ("a", 500), ("d", 250), ("w", 250)]:
+def read_prompt_text(page):
+    return page.evaluate(
+        """() => {
+            const p = document.querySelector('#interact-prompt');
+            if (!p || p.hidden) return '';
+            return (document.querySelector('#interact-text')||{}).textContent || '';
+        }"""
+    )
+
+
+def walk_until(page, steps, predicate):
+    for key, ms in steps:
         page.keyboard.down(key)
         page.wait_for_timeout(ms)
         page.keyboard.up(key)
-        page.wait_for_timeout(200)
-        prompt_text = page.evaluate(
-            """() => {
-                const p = document.querySelector('#interact-prompt');
-                if (!p || p.hidden) return '';
-                return (document.querySelector('#interact-text')||{}).textContent || '';
-            }"""
-        )
-        if "Hold to pick" in prompt_text or "Pick up" in prompt_text or "Picking up" in prompt_text:
-            return prompt_text
+        page.wait_for_timeout(150)
+        text = read_prompt_text(page)
+        if predicate(text):
+            return text
     return ""
 
 
 def main():
-    server, base = start_isolated_server()
+    server, tmp_dir, base = start_isolated_server()
     failures = []
     try:
         with sync_playwright() as p:
@@ -144,22 +149,26 @@ def main():
             if not first_visit["fallbackHidden"]:
                 failures.append("WebGL fallback was triggered")
 
-            # Input must be blocked while overlay is open
+            # Scene shortcuts blocked AND Tab trapped inside dialog
             page.keyboard.press("b")
             page.keyboard.press("h")
+            page.keyboard.press("Tab")
             page.wait_for_timeout(200)
             blocked = page.evaluate(
                 """() => ({
                     catalogHidden: document.querySelector('#catalog-drawer').hidden,
                     helpHidden: document.querySelector('#help-modal').hidden,
+                    activeId: document.activeElement ? document.activeElement.id : '',
                 })"""
             )
-            print("INPUT_BLOCKED_DURING_OVERLAY", blocked)
+            print("INPUT_BLOCKED_AND_FOCUS_TRAPPED", blocked)
             if not (blocked["catalogHidden"] and blocked["helpHidden"]):
                 failures.append("Scene shortcuts were NOT blocked while first-run overlay was open")
+            if blocked["activeId"] != "first-run-begin-btn":
+                failures.append(f"Tab escaped first-run dialog to #{blocked['activeId']}")
 
-            # Dismiss overlay via "Got it — begin"
-            page.click("#first-run-begin-btn")
+            # Dismiss via Space key on auto-focused "Got it — begin" button
+            page.keyboard.press("Space")
             page.wait_for_timeout(350)
             after_dismiss = page.evaluate(
                 """() => ({
@@ -167,11 +176,11 @@ def main():
                     lsAfter: localStorage.getItem('folio3d.firstRun'),
                 })"""
             )
-            print("AFTER_DISMISS", after_dismiss)
+            print("AFTER_DISMISS_SPACE", after_dismiss)
             if not after_dismiss["overlayHidden"] or after_dismiss["lsAfter"] != "1":
-                failures.append("Overlay did not hide or failed to persist folio3d.firstRun")
+                failures.append("Space did not dismiss overlay or failed to persist folio3d.firstRun")
 
-            # Reload -> second visit must NOT show overlay
+            # Reload -> second visit must NOT show overlay; copy is updated
             page.reload(wait_until="load", timeout=60000)
             page.wait_for_function(
                 "() => !!document.querySelector('#library-3d-root.ready')",
@@ -185,55 +194,74 @@ def main():
                     hasCompass: !!document.querySelector('#compass-needle'),
                     hasReset: !!document.querySelector('#reset-pos-btn'),
                     hasObjChip: !!document.querySelector('#objectives-chip'),
+                    helpCopy: (document.querySelector('#help-modal .help-list')||{}).textContent || '',
+                    carryCopy: (document.querySelector('.carry-empty')||{}).textContent || '',
                 })"""
             )
-            print("SECOND_VISIT", second_visit)
+            print("SECOND_VISIT", {k: v for k, v in second_visit.items() if "Copy" not in k})
             if not second_visit["overlayHidden"]:
                 failures.append("First-run overlay reappeared on second visit")
             if not all([second_visit["hasMinimap"], second_visit["hasCompass"], second_visit["hasReset"], second_visit["hasObjChip"]]):
                 failures.append("Existing HUD feature missing on second visit")
+            if "Hold E" not in second_visit["helpCopy"] or "hold E" not in second_visit["carryCopy"]:
+                failures.append("Stale non-hold instructions found in help modal or carry tray")
 
             # ---- Phase 1: UX-09 Hold-to-pickup checks ----
-            prompt_text = walk_to_book_prompt(page)
+            prompt_text = walk_until(
+                page,
+                [("w", 1600), ("a", 950), ("w", 400), ("a", 500), ("d", 250), ("w", 250)],
+                lambda t: "Hold to pick" in t,
+            )
             print("REACHED_BOOK_PROMPT", prompt_text)
             if not prompt_text:
-                failures.append("Could not reach a shelf book prompt during walk test")
+                failures.append("Could not reach a shelf book prompt ('Hold to pick') during walk test")
             else:
-                # 1) Short tap (< 0.3s) must NOT pick up
+                # 1) Short hold (< 0.3s): progress cue appears & fills, release cancels with no pickup
                 page.keyboard.down("e")
-                page.wait_for_timeout(90)
-                mid_hold = page.evaluate(
+                mid_hold = {"holding": "false", "pct": 0, "hasClass": False, "carry": "0/5"}
+                for _ in range(4):
+                    page.wait_for_timeout(30)
+                    mid_hold = page.evaluate(
+                        """() => {
+                            const p = document.querySelector('#interact-prompt');
+                            return {
+                                holding: p.getAttribute('data-holding'),
+                                pct: Number(p.getAttribute('data-hold-pct') || '0'),
+                                hasClass: p.classList.contains('is-holding'),
+                                carry: (document.querySelector('#carry-count')||{}).textContent || '',
+                            };
+                        }"""
+                    )
+                    if mid_hold["pct"] > 0:
+                        break
+                page.keyboard.up("e")
+                page.wait_for_timeout(200)
+                after_short = page.evaluate(
                     """() => {
                         const p = document.querySelector('#interact-prompt');
                         return {
                             holding: p.getAttribute('data-holding'),
                             pct: Number(p.getAttribute('data-hold-pct') || '0'),
+                            hasClass: p.classList.contains('is-holding'),
                             carry: (document.querySelector('#carry-count')||{}).textContent || '',
                         };
                     }"""
                 )
-                page.keyboard.up("e")
-                page.wait_for_timeout(250)
-                after_short = page.evaluate(
-                    """() => ({
-                        holding: document.querySelector('#interact-prompt').getAttribute('data-holding'),
-                        pct: Number(document.querySelector('#interact-prompt').getAttribute('data-hold-pct') || '0'),
-                        carry: (document.querySelector('#carry-count')||{}).textContent || '',
-                    })"""
-                )
                 print("SHORT_HOLD_MID", mid_hold)
                 print("SHORT_HOLD_AFTER", after_short)
+                if mid_hold["holding"] != "true" or not mid_hold["hasClass"] or mid_hold["pct"] <= 0:
+                    failures.append(f"Hold progress cue did not activate/fill during short hold: {mid_hold}")
                 if after_short["carry"] != "0/5":
                     failures.append(f"Short press (<0.3s) picked up a book! carry={after_short['carry']}")
-                if after_short["holding"] == "true":
-                    failures.append("Hold state did not reset after releasing E early")
+                if after_short["holding"] != "false" or after_short["hasClass"] or after_short["pct"] != 0:
+                    failures.append(f"Hold state/progress cue did not reset after early release: {after_short}")
 
-                # 2) Full hold (>= 0.3s) MUST pick up (SwiftShader runs slowly, allow up to 1.2s real time)
+                # 2) Full hold (>= 0.3s) MUST pick up
                 page.keyboard.down("e")
                 picked = False
                 max_pct = 0
                 for _ in range(18):
-                    page.wait_for_timeout(120)
+                    page.wait_for_timeout(100)
                     snap = page.evaluate(
                         """() => ({
                             pct: Number(document.querySelector('#interact-prompt').getAttribute('data-hold-pct') || '0'),
@@ -248,8 +276,32 @@ def main():
                 print("FULL_HOLD_RESULT", {"picked": picked, "maxPctSeen": max_pct})
                 if not picked:
                     failures.append("Full hold (>=0.3s) did NOT pick up the book")
+                if max_pct <= 0:
+                    failures.append("Progress percentage never rose above 0 during full hold")
 
-            # Verify borrow flow still works end-to-end via API
+            # ---- Near-desk instant borrow modal check ----
+            page.click("#reset-pos-btn")
+            page.wait_for_timeout(250)
+            desk_prompt = walk_until(
+                page,
+                [("w", 3200), ("w", 1200), ("w", 1200), ("w", 1000)],
+                lambda t: "Librarian" in t or "Borrow" in t,
+            )
+            print("REACHED_DESK_PROMPT", desk_prompt)
+            if not desk_prompt:
+                failures.append("Could not reach Librarian Desk prompt")
+            else:
+                # Single instant tap of E opens borrow modal immediately (NO hold!)
+                page.keyboard.press("e")
+                page.wait_for_timeout(200)
+                desk_modal_open = page.evaluate(
+                    "() => !document.querySelector('#borrow-modal').hidden"
+                )
+                print("DESK_INSTANT_MODAL", desk_modal_open)
+                if not desk_modal_open:
+                    failures.append("Pressing E near Librarian Desk did not open borrow modal instantly")
+
+            # Verify borrow flow end-to-end via API
             borrow = page.evaluate(
                 """async () => {
                     const boot = window.__LIBRARY_3D__;
@@ -268,7 +320,6 @@ def main():
             if borrow["status"] != 200 or not borrow["data"].get("ok"):
                 failures.append(f"Borrow API check failed: {borrow}")
 
-            # Filter out external Google Fonts offline failures if any (sandbox has no internet)
             real_errs = [e for e in errs if "fonts.googleapis.com" not in e and "fonts.gstatic.com" not in e]
             print("CONSOLE_ERRORS", len(real_errs), real_errs[:5])
             print("PAGE_ERRORS", len(pageerrors), pageerrors[:5])
@@ -280,6 +331,8 @@ def main():
             browser.close()
     finally:
         server.shutdown()
+        server.server_close()
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
     if failures:
         print("\nVERIFICATION FAILED:")

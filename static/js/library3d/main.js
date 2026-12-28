@@ -13,6 +13,7 @@ const WALK_SPEED = 5.4;
 const SPRINT_SPEED = 8.4;
 const PLAYER_RADIUS = 0.42;
 const BOOK_INTERACT_DIST = 3.6;
+const BOOK_HOVER_DIST = 5.0;
 const DESK_INTERACT_DIST = 3.9;
 const HOLD_KEY_DURATION = 0.3;
 const HOLD_CLICK_DURATION = 0.4;
@@ -172,7 +173,7 @@ function updateObjectiveChip() {
   } else if (targetedBook) {
     setObjective('Hold E (or click & hold) to pick up this book');
   } else {
-    setObjective('Walk to any shelf & press E (or click) to pick up a book');
+    setObjective('Walk to any shelf & hold E (or click & hold) to pick up a book');
   }
 }
 
@@ -258,7 +259,9 @@ scene.add(player.root);
 
 let carriedBooks = []; // Array of bookRecord
 let flyingAnims = [];  // Active lerp transitions
-let holdState = null;  // { rec, duration, elapsed, source, fired }
+let holdState = null;  // { rec, duration, startMs, elapsed, source, fired }
+let pointerHoldCompleted = false;
+let pointerDownPos = { x: 0, y: 0 };
 let targetedBook = null;
 let nearDesk = false;
 let guidedShelfCode = null;
@@ -305,6 +308,7 @@ function markFirstRunComplete() {
 function showFirstRunOverlay() {
   if (!firstRunOverlay) return;
   keys.clear();
+  isDragging = false;
   cancelHold();
   firstRunOverlay.hidden = false;
   setTimeout(() => firstRunBeginBtn?.focus(), 40);
@@ -413,7 +417,7 @@ function updateCarryHUD() {
 
   if (!carryListEl) return;
   if (carriedBooks.length === 0) {
-    carryListEl.innerHTML = '<div class="carry-empty">Walk to a shelf & press <b>E</b> or click a book to pick it up.</div>';
+    carryListEl.innerHTML = '<div class="carry-empty">Walk to a shelf & hold <b>E</b> or click & hold a book to pick it up.</div>';
     return;
   }
 
@@ -796,7 +800,7 @@ function updateTargeting() {
   if (hoveredBook && hoveredBook.state === 'shelf') {
     const wp = new THREE.Vector3();
     hoveredBook.mesh.getWorldPosition(wp);
-    if (Math.hypot(wp.x - playerPos.x, wp.z - playerPos.z) <= BOOK_INTERACT_DIST + 1.4) {
+    if (Math.hypot(wp.x - playerPos.x, wp.z - playerPos.z) <= BOOK_HOVER_DIST) {
       best = hoveredBook;
     }
   }
@@ -826,7 +830,7 @@ function updateTargeting() {
     highlightBox.position.copy(wp);
     highlightBox.quaternion.copy(wq);
     highlightBox.visible = true;
-    // Gentle hover pulse (UX-08) + subtle tighten/glow during hold (UX-09)
+    // Gentle hover pulse (UX-08) + subtle expansion glow during hold (UX-09)
     const holdBoost =
       holdState && holdState.rec === targetedBook
         ? 0.08 * Math.min(1, holdState.elapsed / holdState.duration)
@@ -884,11 +888,12 @@ function hasActiveBookFlight() {
 
 function setHoldProgressVisual(progress) {
   if (!hudPrompt) return;
-  const clamped = THREE.MathUtils.clamp(progress, 0, 1);
+  const activeForTarget = Boolean(holdState && holdState.rec === targetedBook);
+  const clamped = activeForTarget ? THREE.MathUtils.clamp(progress, 0, 1) : 0;
   hudPrompt.style.setProperty('--hold-progress', clamped.toFixed(3));
-  hudPrompt.setAttribute('data-holding', holdState ? 'true' : 'false');
+  hudPrompt.setAttribute('data-holding', activeForTarget ? 'true' : 'false');
   hudPrompt.setAttribute('data-hold-pct', String(Math.round(clamped * 100)));
-  hudPrompt.classList.toggle('is-holding', Boolean(holdState));
+  hudPrompt.classList.toggle('is-holding', activeForTarget);
 }
 
 function cancelHold() {
@@ -897,27 +902,44 @@ function cancelHold() {
   setHoldProgressVisual(0);
 }
 
+function isBookWithinReach(rec) {
+  if (!rec || !rec.mesh) return false;
+  const wp = new THREE.Vector3();
+  rec.mesh.getWorldPosition(wp);
+  const maxDist = rec === hoveredBook ? BOOK_HOVER_DIST : Math.max(BOOK_INTERACT_DIST, BOOK_HOVER_DIST);
+  return Math.hypot(wp.x - player.root.position.x, wp.z - player.root.position.z) <= maxDist;
+}
+
 function beginHold(rec, duration, source) {
   if (!rec || rec.state !== 'shelf') return;
   if (nearDesk || modalOpen() || hasActiveBookFlight()) return;
-  if (holdState && holdState.rec === rec && holdState.source === source) return;
-  holdState = { rec, duration, elapsed: 0, source, fired: false };
+  if (holdState && holdState.rec === rec) return;
+  holdState = { rec, duration, startMs: performance.now(), elapsed: 0, source, fired: false };
   setHoldProgressVisual(0);
 }
 
-function updateHold(dt) {
+function updateHold() {
   if (!holdState) return;
-  if (modalOpen() || nearDesk || hasActiveBookFlight() || holdState.rec.state !== 'shelf') {
+  if (
+    modalOpen() ||
+    nearDesk ||
+    hasActiveBookFlight() ||
+    holdState.rec.state !== 'shelf' ||
+    holdState.rec !== targetedBook ||
+    !isBookWithinReach(holdState.rec)
+  ) {
     cancelHold();
     return;
   }
-  holdState.elapsed += dt;
+  holdState.elapsed = (performance.now() - holdState.startMs) / 1000;
   const progress = Math.min(1, holdState.elapsed / holdState.duration);
   setHoldProgressVisual(progress);
   if (progress >= 1 && !holdState.fired) {
     holdState.fired = true;
     const rec = holdState.rec;
+    const source = holdState.source;
     cancelHold();
+    if (source === 'pointer') pointerHoldCompleted = true;
     pickUpBook(rec);
   }
 }
@@ -1042,24 +1064,32 @@ window.addEventListener('keydown', (e) => {
   }
 
   const k = e.key.toLowerCase();
-  if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) {
+
+  // Keep Tab trapped inside first-run dialog and preserve native Enter/Space button activation
+  if (isFirstRunOpen()) {
+    if (k === 'tab') {
+      const focusables = firstRunOverlay.querySelectorAll('button:not([disabled]), a[href]');
+      if (focusables.length > 0) {
+        e.preventDefault();
+        focusables[0].focus();
+      }
+    }
+    return;
+  }
+
+  const isButtonOrLink = e.target && ['BUTTON', 'A'].includes(e.target.tagName);
+  if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k) || (k === ' ' && !isButtonOrLink)) {
     e.preventDefault();
   }
 
   if (k === 'escape') {
-    if (isFirstRunOpen()) return;
     closeBorrowModal();
     if (catalogDrawer) catalogDrawer.hidden = true;
     if (helpModal) helpModal.hidden = true;
     return;
   }
 
-  if (isFirstRunOpen()) {
-    // Block all game shortcuts while first-run overlay is open
-    return;
-  }
-
-  if (k === 'e' || k === ' ') {
+  if (k === 'e' || (k === ' ' && !isButtonOrLink)) {
     if (e.repeat || modalOpen()) return;
     if (nearDesk) {
       openBorrowModal();
@@ -1110,11 +1140,15 @@ document.addEventListener('visibilitychange', () => {
 
 // Orbit camera with mouse drag; hold on a reachable book to pick it up!
 renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  if (modalOpen()) return;
   isDragging = true;
   dragMoved = false;
+  pointerHoldCompleted = false;
   lastPointer = { x: e.clientX, y: e.clientY };
+  pointerDownPos = { x: e.clientX, y: e.clientY };
 
-  if (!modalOpen() && env && !nearDesk && !hasActiveBookFlight()) {
+  if (env && !nearDesk && !hasActiveBookFlight()) {
     pointerNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
     pointerNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
     raycaster.setFromCamera(pointerNDC, camera);
@@ -1126,7 +1160,9 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
         const wp = new THREE.Vector3();
         rec.mesh.getWorldPosition(wp);
         const dist = Math.hypot(wp.x - player.root.position.x, wp.z - player.root.position.z);
-        if (dist <= BOOK_INTERACT_DIST + 1.8) {
+        if (dist <= BOOK_HOVER_DIST) {
+          hoveredBook = rec;
+          targetedBook = rec;
           beginHold(rec, HOLD_CLICK_DURATION, 'pointer');
         }
       }
@@ -1138,10 +1174,11 @@ window.addEventListener('pointermove', (e) => {
   pointerNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
   pointerNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
 
-  if (!isDragging) return;
+  if (!isDragging || modalOpen()) return;
   const dx = e.clientX - lastPointer.x;
   const dy = e.clientY - lastPointer.y;
-  if (Math.hypot(dx, dy) > 4) {
+  const totalDist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+  if (totalDist > 4) {
     dragMoved = true;
     if (holdState && holdState.source === 'pointer') cancelHold();
   }
@@ -1154,8 +1191,10 @@ window.addEventListener('pointermove', (e) => {
 window.addEventListener('pointerup', (e) => {
   const wasHoldingPointer = Boolean(holdState && holdState.source === 'pointer');
   if (wasHoldingPointer) cancelHold();
+  const skipPostHoldRaycast = pointerHoldCompleted;
+  pointerHoldCompleted = false;
 
-  if (isDragging && !dragMoved && !modalOpen() && env && e.target === renderer.domElement) {
+  if (!skipPostHoldRaycast && isDragging && !dragMoved && !modalOpen() && env && e.target === renderer.domElement) {
     raycaster.setFromCamera(pointerNDC, camera);
     const meshes = env.pickableBooks.filter((r) => r.state === 'shelf').map((r) => r.mesh);
     const hits = raycaster.intersectObjects(meshes, false);
@@ -1165,7 +1204,7 @@ window.addEventListener('pointerup', (e) => {
         const wp = new THREE.Vector3();
         rec.mesh.getWorldPosition(wp);
         const dist = Math.hypot(wp.x - player.root.position.x, wp.z - player.root.position.z);
-        if (dist > BOOK_INTERACT_DIST + 1.8) {
+        if (dist > BOOK_HOVER_DIST) {
           guidedShelfCode = rec.shelfCode;
           updateShelfBeacons();
           showToast(`Walk closer to ${rec.shelfLabel} to pick up "${rec.book.title}".`, 'info');
@@ -1189,9 +1228,24 @@ renderer.domElement.addEventListener('wheel', (e) => {
 // UI button wiring
 hudPromptBtn?.addEventListener('click', triggerPrimaryAction);
 hudPromptBtn?.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
   if (modalOpen() || nearDesk || !targetedBook) return;
   e.preventDefault();
   beginHold(targetedBook, HOLD_KEY_DURATION, 'button');
+});
+hudPromptBtn?.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  if (modalOpen() || nearDesk || !targetedBook || e.repeat) return;
+  e.preventDefault();
+  beginHold(targetedBook, HOLD_KEY_DURATION, 'button-key');
+});
+hudPromptBtn?.addEventListener('keyup', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && holdState && holdState.source === 'button-key') {
+    cancelHold();
+  }
+});
+hudPromptBtn?.addEventListener('blur', () => {
+  if (holdState && holdState.source === 'button-key') cancelHold();
 });
 ['pointerup', 'pointerleave', 'pointercancel'].forEach((evt) => {
   hudPromptBtn?.addEventListener(evt, () => {
@@ -1407,7 +1461,7 @@ function animate() {
   }
 
   updateTargeting();
-  updateHold(dt);
+  updateHold();
   drawMinimap();
   updateCompass();
 

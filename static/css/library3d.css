@@ -645,6 +645,9 @@ body.sim-body {
         linear-gradient(#000 0 0) content-box,
         linear-gradient(#000 0 0);
     -webkit-mask-composite: xor;
+    mask:
+        linear-gradient(#000 0 0) content-box,
+        linear-gradient(#000 0 0);
     mask-composite: exclude;
     pointer-events: none;
 }
@@ -700,22 +703,6 @@ body.sim-body {
     gap: 10px;
 }
 
-.controls-legend {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 6px;
-    max-width: 310px;
-    padding: 8px 10px;
-    border-radius: 10px;
-    background: var(--sim-glass);
-    border: 1px solid var(--sim-border);
-    backdrop-filter: blur(12px);
-    font-size: 10px;
-    color: var(--sim-muted);
-}
-
-.controls-legend kbd,
 .help-list kbd {
     display: inline-block;
     padding: 1px 5px;
@@ -1213,10 +1200,6 @@ body.sim-body {
     }
 
     .minimap-card {
-        display: none;
-    }
-
-    .controls-legend {
         display: none;
     }
 
