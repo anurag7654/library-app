@@ -1113,6 +1113,99 @@ body.sim-body {
     color: var(--sim-paper);
 }
 
+/* First-run onboarding overlay (UX-01 + UX-03) */
+.first-run-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 75;
+    display: grid;
+    place-items: center;
+    padding: 18px;
+    background: rgba(12, 10, 8, 0.78);
+    backdrop-filter: blur(10px);
+}
+
+.first-run-backdrop[hidden] {
+    display: none;
+}
+
+.first-run-card {
+    width: min(560px, 100%);
+    padding: 26px 26px 22px;
+    border-radius: 16px;
+    background: linear-gradient(165deg, rgba(35, 31, 28, 0.98), rgba(26, 20, 22, 0.98));
+    border: 1px solid rgba(216, 240, 120, 0.42);
+    box-shadow: 0 28px 68px rgba(0, 0, 0, 0.62);
+}
+
+.first-run-card h2 {
+    margin: 4px 0 8px;
+    font-size: 24px;
+    font-weight: 800;
+    letter-spacing: -0.6px;
+    color: var(--sim-paper);
+}
+
+.first-run-objective {
+    margin: 0 0 18px;
+    color: var(--sim-muted);
+    font-size: 13px;
+    line-height: 1.55;
+}
+
+.first-run-objective strong {
+    color: var(--sim-paper);
+}
+
+.first-run-keys {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 18px;
+}
+
+.fr-key-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 9px 11px;
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--sim-border);
+    font-size: 11px;
+    color: var(--sim-muted);
+}
+
+.fr-key-item kbd,
+.first-run-objective kbd,
+.first-run-footer kbd {
+    display: inline-block;
+    padding: 2px 6px;
+    margin-right: 2px;
+    border-radius: 4px;
+    background: rgba(216, 240, 120, 0.14);
+    border: 1px solid rgba(216, 240, 120, 0.38);
+    color: var(--sim-lime);
+    font-family: inherit;
+    font-size: 10px;
+    font-weight: 800;
+}
+
+.first-run-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--sim-border);
+}
+
+.first-run-footer small {
+    color: var(--sim-muted);
+    font-size: 11px;
+}
+
 /* Responsive adjustments */
 @media (max-width: 900px) {
     .hud-stats-pill {

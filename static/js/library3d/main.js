@@ -16,6 +16,7 @@ const BOOK_INTERACT_DIST = 3.6;
 const DESK_INTERACT_DIST = 3.9;
 const HOLD_KEY_DURATION = 0.3;
 const HOLD_CLICK_DURATION = 0.4;
+const FIRST_RUN_KEY = 'folio3d.firstRun';
 
 const rootEl = document.getElementById('library-3d-root');
 const canvasHost = document.getElementById('scene-canvas');
@@ -66,6 +67,8 @@ const helpModal = document.getElementById('help-modal');
 const helpToggleBtn = document.getElementById('help-toggle-btn');
 const helpCloseBtn = document.getElementById('help-close-btn');
 const deskOpenBtn = document.getElementById('desk-open-btn');
+const firstRunOverlay = document.getElementById('first-run-overlay');
+const firstRunBeginBtn = document.getElementById('first-run-begin-btn');
 
 // Boot payload embedded safely in template
 const boot = window.__LIBRARY_3D__ || {
@@ -279,8 +282,51 @@ const INTRO_DURATION = 2.6;
 const introStartPos = new THREE.Vector3();
 const introStartLook = new THREE.Vector3();
 
+function isFirstRunOpen() {
+  return Boolean(firstRunOverlay && !firstRunOverlay.hidden);
+}
+
+function hasCompletedFirstRun() {
+  try {
+    return window.localStorage.getItem(FIRST_RUN_KEY) === '1';
+  } catch {
+    return true; // If storage is blocked, don't trap the user on every load
+  }
+}
+
+function markFirstRunComplete() {
+  try {
+    window.localStorage.setItem(FIRST_RUN_KEY, '1');
+  } catch {
+    // Ignore storage write errors in restricted browsing contexts
+  }
+}
+
+function showFirstRunOverlay() {
+  if (!firstRunOverlay) return;
+  keys.clear();
+  cancelHold();
+  firstRunOverlay.hidden = false;
+  setTimeout(() => firstRunBeginBtn?.focus(), 40);
+}
+
+function dismissFirstRunOverlay() {
+  if (!firstRunOverlay || firstRunOverlay.hidden) return;
+  markFirstRunComplete();
+  firstRunOverlay.hidden = true;
+  if (env) {
+    introActive = true;
+    introElapsed = 0;
+    introStartPos.set(0, 8.5, env.spawnPos.z - 3.2);
+    introStartLook.set(0, 2.4, (env.spawnPos.z + env.desk.deskWorldZ) / 2);
+  }
+  showToast(`Welcome to FOLIO 3D, ${currentUser.name}! Walk to any shelf to pick up a real book.`, 'info');
+  updateObjectiveChip();
+}
+
 function modalOpen() {
   return (
+    isFirstRunOpen() ||
     (borrowModal && !borrowModal.hidden) ||
     (helpModal && !helpModal.hidden)
   );
@@ -1001,9 +1047,15 @@ window.addEventListener('keydown', (e) => {
   }
 
   if (k === 'escape') {
+    if (isFirstRunOpen()) return;
     closeBorrowModal();
     if (catalogDrawer) catalogDrawer.hidden = true;
     if (helpModal) helpModal.hidden = true;
+    return;
+  }
+
+  if (isFirstRunOpen()) {
+    // Block all game shortcuts while first-run overlay is open
     return;
   }
 
@@ -1130,6 +1182,7 @@ window.addEventListener('pointerup', (e) => {
 });
 
 renderer.domElement.addEventListener('wheel', (e) => {
+  if (modalOpen()) return;
   cameraDist = THREE.MathUtils.clamp(cameraDist + e.deltaY * 0.004, 3.6, 10.5);
 }, { passive: true });
 
@@ -1172,6 +1225,7 @@ helpToggleBtn?.addEventListener('click', () => {
 helpCloseBtn?.addEventListener('click', () => {
   helpModal.hidden = true;
 });
+firstRunBeginBtn?.addEventListener('click', dismissFirstRunOverlay);
 
 // Touch/on-screen D-pad buttons
 document.querySelectorAll('[data-move]').forEach((btn) => {
@@ -1371,13 +1425,17 @@ async function start() {
     }
     if (rootEl) rootEl.classList.add('ready');
 
-    // Cinematic landing camera pan (UX-07)
-    introActive = true;
-    introElapsed = 0;
     introStartPos.set(0, 8.5, env.spawnPos.z - 3.2);
     introStartLook.set(0, 2.4, (env.spawnPos.z + env.desk.deskWorldZ) / 2);
 
-    showToast(`Welcome to FOLIO 3D, ${currentUser.name}! Walk to any shelf to pick up a real book.`, 'info');
+    if (!hasCompletedFirstRun()) {
+      introActive = false;
+      showFirstRunOverlay();
+    } else {
+      introActive = true;
+      introElapsed = 0;
+      showToast(`Welcome to FOLIO 3D, ${currentUser.name}! Walk to any shelf to pick up a real book.`, 'info');
+    }
     updateObjectiveChip();
     animate();
   } catch (err) {
